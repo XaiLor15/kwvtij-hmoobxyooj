@@ -1,19 +1,25 @@
 import { createFileRoute } from "@tanstack/react-router";
 import type {} from "@tanstack/react-start";
 
-// Public pages only (finance/fund pages require login).
-const PATHS = ["/dashboard", "/members", "/leadership", "/elders", "/activities", "/news"];
+// Public pages only (login/admin are excluded). URLs are absolute, built from
+// SITE_URL when set, otherwise from the address the request came in on.
+const PATHS = [
+  "/dashboard",
+  "/members",
+  "/leadership",
+  "/elders",
+  "/activities",
+  "/news",
+  "/finance",
+  "/fund-contributors",
+  "/donation-tracking",
+];
 
 export const Route = createFileRoute("/sitemap.xml")({
   server: {
     handlers: {
       GET: async ({ request }) => {
-        // Absolute URLs are required by the sitemap spec. Prefer the configured
-        // public URL (behind Railway's proxy the request host may be internal).
-        const base = (process.env.PUBLIC_SITE_URL || new URL(request.url).origin).replace(
-          /\/$/,
-          "",
-        );
+        const base = (process.env.SITE_URL || new URL(request.url).origin).replace(/\/+$/, "");
         const urls = PATHS.map(
           (p) => `  <url><loc>${base}${p}</loc><changefreq>weekly</changefreq></url>`,
         ).join("\n");

@@ -11,12 +11,12 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ActivitiesRouteImport } from './routes/activities'
+import { Route as AdminRouteImport } from './routes/admin'
 import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as DonationTrackingRouteImport } from './routes/donation-tracking'
 import { Route as EldersRouteImport } from './routes/elders'
 import { Route as FinanceRouteImport } from './routes/finance'
 import { Route as FundContributorsRouteImport } from './routes/fund-contributors'
-import { Route as HealthzRouteImport } from './routes/healthz'
 import { Route as LeadershipRouteImport } from './routes/leadership'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as MembersRouteImport } from './routes/members'
@@ -31,6 +31,11 @@ const IndexRoute = IndexRouteImport.update({
 const ActivitiesRoute = ActivitiesRouteImport.update({
   id: '/activities',
   path: '/activities',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminRoute = AdminRouteImport.update({
+  id: '/admin',
+  path: '/admin',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DashboardRoute = DashboardRouteImport.update({
@@ -56,11 +61,6 @@ const FinanceRoute = FinanceRouteImport.update({
 const FundContributorsRoute = FundContributorsRouteImport.update({
   id: '/fund-contributors',
   path: '/fund-contributors',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const HealthzRoute = HealthzRouteImport.update({
-  id: '/healthz',
-  path: '/healthz',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LeadershipRoute = LeadershipRouteImport.update({
@@ -92,12 +92,12 @@ const SitemapDotxmlRoute = SitemapDotxmlRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/activities': typeof ActivitiesRoute
+  '/admin': typeof AdminRoute
   '/dashboard': typeof DashboardRoute
   '/donation-tracking': typeof DonationTrackingRoute
   '/elders': typeof EldersRoute
   '/finance': typeof FinanceRoute
   '/fund-contributors': typeof FundContributorsRoute
-  '/healthz': typeof HealthzRoute
   '/leadership': typeof LeadershipRoute
   '/login': typeof LoginRoute
   '/members': typeof MembersRoute
@@ -107,12 +107,12 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/activities': typeof ActivitiesRoute
+  '/admin': typeof AdminRoute
   '/dashboard': typeof DashboardRoute
   '/donation-tracking': typeof DonationTrackingRoute
   '/elders': typeof EldersRoute
   '/finance': typeof FinanceRoute
   '/fund-contributors': typeof FundContributorsRoute
-  '/healthz': typeof HealthzRoute
   '/leadership': typeof LeadershipRoute
   '/login': typeof LoginRoute
   '/members': typeof MembersRoute
@@ -123,12 +123,12 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/activities': typeof ActivitiesRoute
+  '/admin': typeof AdminRoute
   '/dashboard': typeof DashboardRoute
   '/donation-tracking': typeof DonationTrackingRoute
   '/elders': typeof EldersRoute
   '/finance': typeof FinanceRoute
   '/fund-contributors': typeof FundContributorsRoute
-  '/healthz': typeof HealthzRoute
   '/leadership': typeof LeadershipRoute
   '/login': typeof LoginRoute
   '/members': typeof MembersRoute
@@ -140,12 +140,12 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/activities'
+    | '/admin'
     | '/dashboard'
     | '/donation-tracking'
     | '/elders'
     | '/finance'
     | '/fund-contributors'
-    | '/healthz'
     | '/leadership'
     | '/login'
     | '/members'
@@ -155,12 +155,12 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/activities'
+    | '/admin'
     | '/dashboard'
     | '/donation-tracking'
     | '/elders'
     | '/finance'
     | '/fund-contributors'
-    | '/healthz'
     | '/leadership'
     | '/login'
     | '/members'
@@ -170,12 +170,12 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/activities'
+    | '/admin'
     | '/dashboard'
     | '/donation-tracking'
     | '/elders'
     | '/finance'
     | '/fund-contributors'
-    | '/healthz'
     | '/leadership'
     | '/login'
     | '/members'
@@ -186,12 +186,12 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ActivitiesRoute: typeof ActivitiesRoute
+  AdminRoute: typeof AdminRoute
   DashboardRoute: typeof DashboardRoute
   DonationTrackingRoute: typeof DonationTrackingRoute
   EldersRoute: typeof EldersRoute
   FinanceRoute: typeof FinanceRoute
   FundContributorsRoute: typeof FundContributorsRoute
-  HealthzRoute: typeof HealthzRoute
   LeadershipRoute: typeof LeadershipRoute
   LoginRoute: typeof LoginRoute
   MembersRoute: typeof MembersRoute
@@ -213,6 +213,13 @@ declare module '@tanstack/react-router' {
       path: '/activities'
       fullPath: '/activities'
       preLoaderRoute: typeof ActivitiesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin': {
+      id: '/admin'
+      path: '/admin'
+      fullPath: '/admin'
+      preLoaderRoute: typeof AdminRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/dashboard': {
@@ -248,13 +255,6 @@ declare module '@tanstack/react-router' {
       path: '/fund-contributors'
       fullPath: '/fund-contributors'
       preLoaderRoute: typeof FundContributorsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/healthz': {
-      id: '/healthz'
-      path: '/healthz'
-      fullPath: '/healthz'
-      preLoaderRoute: typeof HealthzRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/leadership': {
@@ -298,12 +298,12 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ActivitiesRoute: ActivitiesRoute,
+  AdminRoute: AdminRoute,
   DashboardRoute: DashboardRoute,
   DonationTrackingRoute: DonationTrackingRoute,
   EldersRoute: EldersRoute,
   FinanceRoute: FinanceRoute,
   FundContributorsRoute: FundContributorsRoute,
-  HealthzRoute: HealthzRoute,
   LeadershipRoute: LeadershipRoute,
   LoginRoute: LoginRoute,
   MembersRoute: MembersRoute,

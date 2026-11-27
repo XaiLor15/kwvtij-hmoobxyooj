@@ -9,7 +9,11 @@ export function cn(...inputs: ClassValue[]) {
 // Strips Lao tone marks & combining vowels so "ສົມ" matches "ສົ່ມ", lowercase,
 // collapses whitespace. Makes member search forgiving of tone/vowel typing.
 export function normalizeSearchText(v?: string | null): string {
-  return (v ?? "").toLowerCase().replace(/[ັິີຶືຸູົຼ່້໊໋໌ໍ຺]/g, "").replace(/\s+/g, " ").trim();
+  return (v ?? "")
+    .toLowerCase()
+    .replace(/[ັິີຶືຸູົຼ່້໊໋໌ໍ຺]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 // All whitespace-separated tokens must be found somewhere in the haystack.
@@ -52,7 +56,12 @@ export function normalizeBranch(v?: string | null): string {
   const s = (v ?? "").trim();
   if (!s) return "";
   const l = s.toLowerCase();
-  if (l.includes("txauj") || l.includes("pog loj") || l.includes("ກຸ່ມທີ 1") || l.includes("ກຸ່ມ 1"))
+  if (
+    l.includes("txauj") ||
+    l.includes("pog loj") ||
+    l.includes("ກຸ່ມທີ 1") ||
+    l.includes("ກຸ່ມ 1")
+  )
     return BRANCH_GROUP_1;
   if (l.includes("liag") || l.includes("pog yau") || l.includes("ກຸ່ມທີ 2") || l.includes("ກຸ່ມ 2"))
     return BRANCH_GROUP_2;
@@ -89,4 +98,29 @@ export function parseAddress(addr?: string): {
     else if (!out.province) out.province = s;
   }
   return out;
+}
+
+/**
+ * Age in whole years from a YYYY-MM-DD birthdate (birthday this year counted
+ * only once it has passed). Returns null for missing/invalid dates.
+ */
+export function ageFromBirthdate(
+  birthdate: string | null | undefined,
+  today: Date = new Date(),
+): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(birthdate ?? ""));
+  if (!m) return null;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  let age = today.getFullYear() - y;
+  if (today.getMonth() + 1 < mo || (today.getMonth() + 1 === mo && today.getDate() < d)) age -= 1;
+  return age >= 0 && age < 150 ? age : null;
+}
+
+/** Free-form JSON extras (leader/elder `data`) are untyped: read them safely. */
+export function textOf(v: unknown, fallback = ""): string {
+  return typeof v === "string" ? v : typeof v === "number" ? String(v) : fallback;
+}
+export function stringList(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
 }

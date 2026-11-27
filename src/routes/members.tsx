@@ -1,518 +1,704 @@
-import { useEffect, useMemo, useState } from "react";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { Download, List, Network, Plus, Search, Users, UserCheck, UserX, X } from "lucide-react";
-import { toast } from "sonner";
+import { useEffect, useState } from "react";
+import { BackToHomeButton } from "@/components/enterprise/back-to-home-button";
+import { EmptyState, MemberAvatar, StatusBadge } from "@/components/members/badges";
+import { DetailSheet } from "@/components/members/detail-sheet";
+import { MemberCard } from "@/components/members/member-card";
+import { AddMemberModal, EditMemberModal } from "@/components/members/member-forms";
+import { TreeNode } from "@/components/members/tree";
+import { buildMemberStats, getTreeSearchSets } from "@/components/members/utils";
 import {
-  ConfirmDialog,
-  DataTable,
-  ErrorState,
-  LoadingState,
-  NativeSelect,
-  PageContainer,
-  PageHeader,
-  PersonAvatar,
-  SectionCard,
-  Segmented,
-  StatCard,
-  StatusBadge,
-  type Column,
-} from "@/components/enterprise";
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { MemberFormDialog } from "@/components/members/member-form-dialog";
-import { MemberDetailSheet } from "@/components/members/member-detail-sheet";
-import { FamilyTree } from "@/components/members/family-tree";
-import { deleteMember, useMembersState, type Member } from "@/lib/members-data";
-import { useLeaders } from "@/lib/leadership-store";
-import { useElders } from "@/lib/elders-store";
-import { usePermissions } from "@/lib/auth-context";
-import { ancestorIds } from "@/lib/domain/family";
-import { ageFromBirthdate, genLabel, memberCode } from "@/lib/domain/format";
-import { downloadCSV } from "@/lib/download";
-import { matchesSearchTokens } from "@/lib/utils";
-import { optionalNumber, optionalString } from "@/lib/search-params";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Sheet } from "@/components/ui/sheet";
+import { downloadCsv } from "@/lib/csv";
+import {
+  addMember as storeAddMember,
+  deleteMember as storeDeleteMember,
+  updateMember as storeUpdateMember,
+  useMembers,
+} from "@/lib/members-data";
+import { usePermissions } from "@/lib/permissions";
+import type { Member, MemberInput } from "@/lib/models";
+import { BRANCHES, matchesSearchTokens } from "@/lib/utils";
+import { createFileRoute } from "@tanstack/react-router";
+import {
+  ChevronRight,
+  Download,
+  Filter,
+  List,
+  Network,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from "lucide-react";
+import { toast } from "sonner";
 
 export const Route = createFileRoute("/members")({
   validateSearch: (
-    s: Record<string, unknown>,
-  ): { member?: number; edit?: number; action?: string } => ({
-    member: optionalNumber(s.member),
-    edit: optionalNumber(s.edit),
-    action: optionalString(s.action),
+    search: Record<string, unknown>,
+  ): { member?: number; action?: string; edit?: number } => ({
+    member: search.member != null ? Number(search.member) : undefined,
+    action: typeof search.action === "string" ? search.action : undefined,
+    edit: search.edit != null ? Number(search.edit) : undefined,
   }),
   head: () => ({
     meta: [
       { title: "ສະມາຊິກ — ລະບົບຄຸ້ມຄອງຕະກູນ" },
-      { name: "description", content: "ຄົ້ນຫາ ແລະ ຈັດການຂໍ້ມູນສະມາຊິກ ແລະ ສາຍຕະກູນ" },
+      { name: "description", content: "ສະມາຊິກ — ລະບົບຄຸ້ມຄອງຂໍ້ມູນຕະກູນ" },
+      { property: "og:title", content: "ສະມາຊິກ — ລະບົບຄຸ້ມຄອງຕະກູນ" },
+      { property: "og:description", content: "ສະມາຊິກ — ລະບົບຄຸ້ມຄອງຂໍ້ມູນຕະກູນ" },
     ],
   }),
   component: MembersPage,
 });
 
-const ALL = "all";
-type View = "table" | "tree";
-
-function ageOf(m: Member): number | null {
-  return ageFromBirthdate(m.birthdate) ?? (m.age > 0 ? m.age : null);
-}
-
+// ── Main Page ─────────────────────────────────────────────────────────────────
 function MembersPage() {
-  const { items: members, loading, error, refresh } = useMembersState();
-  const leaders = useLeaders();
-  const elders = useElders();
-  const perms = usePermissions();
-  const navigate = useNavigate({ from: "/members" });
-  const params = Route.useSearch();
-
-  const [view, setView] = useState<View>("table");
+  const [viewMode, setViewMode] = useState("table"); // tree | table (card view removed)
   const [search, setSearch] = useState("");
-  const [gen, setGen] = useState(ALL);
-  const [gender, setGender] = useState(ALL);
-  const [status, setStatus] = useState(ALL);
-  const [branch, setBranch] = useState(ALL);
-  const [formOpen, setFormOpen] = useState(false);
+  const [filterGen, setFilterGen] = useState("all");
+  const [filterGender, setFilterGender] = useState("all");
+  const [filterStatus, setFilterStatus] = useState("all");
+  const [selected, setSelected] = useState<Member | null>(null);
+  const [showFilters, setShowFilters] = useState(false);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const members = useMembers();
+  const [showAdd, setShowAdd] = useState(false);
+  const [deletingMember, setDeletingMember] = useState<Member | null>(null);
+  const STATS = buildMemberStats(members);
+  const perms = usePermissions();
+  const canAdd = perms.canCreate("members");
+  const canEditMember = perms.canEdit("members");
+  const canDeleteMember = perms.canDelete("members");
+
+  const addMember = (m: MemberInput) => storeAddMember(m);
+
+  const { member: memberParam, action: actionParam, edit: editParam } = Route.useSearch();
   const [editing, setEditing] = useState<Member | null>(null);
-  const [deleting, setDeleting] = useState<Member | null>(null);
-
-  const canCreate = perms.canCreate("members");
-  const canEdit = perms.canEdit("members");
-  const canDelete = perms.canDelete("members");
-
-  const selected =
-    params.member != null ? (members.find((m) => m.id === params.member) ?? null) : null;
-  const select = (m: Member | null) =>
-    navigate({ search: (p) => ({ ...p, member: m?.id }), replace: !!selected });
-
-  // Deep links: ?action=add, ?edit=<id> (dashboard quick actions etc.)
   useEffect(() => {
-    if (params.action === "add" && canCreate) {
-      setEditing(null);
-      setFormOpen(true);
-      navigate({ search: (p) => ({ ...p, action: undefined }), replace: true });
+    if (memberParam != null) {
+      const m = members.find((x) => x.id === Number(memberParam));
+      if (m) setSelected(m);
     }
-  }, [params.action, canCreate, navigate]);
+  }, [memberParam, members]);
   useEffect(() => {
-    if (params.edit == null || !canEdit) return;
-    const m = members.find((x) => x.id === params.edit);
-    if (m) {
-      setEditing(m);
-      setFormOpen(true);
-      navigate({ search: (p) => ({ ...p, edit: undefined }), replace: true });
+    if (actionParam === "add" && canAdd) setShowAdd(true);
+  }, [actionParam, canAdd]);
+  useEffect(() => {
+    if (editParam != null && canEditMember) {
+      const m = members.find((x) => x.id === Number(editParam));
+      if (m) setEditing(m);
     }
-  }, [params.edit, members, canEdit, navigate]);
+  }, [editParam, members, canEditMember]);
 
-  const gens = useMemo(
-    () => [...new Set(members.map((m) => m.gen))].sort((a, b) => a - b),
-    [members],
-  );
-  const branches = useMemo(
-    () => [...new Set(members.map((m) => m.branch).filter(Boolean))].sort(),
-    [members],
-  );
+  const updateMember = (id: number, patch: MemberInput) => storeUpdateMember(id, patch);
 
-  const filtered = useMemo(
-    () =>
-      members.filter(
-        (m) =>
-          (gen === ALL || String(m.gen) === gen) &&
-          (gender === ALL || m.gender === gender) &&
-          (status === ALL || m.status === status) &&
-          (branch === ALL || m.branch === branch) &&
+  const openEdit = (m: Member) => {
+    setSelected(null);
+    setEditing(m);
+  };
+
+  // Exports the members currently shown (after search/filters). Contact
+  // details are included only for signed-in members, who are the only ones
+  // the database sends them to.
+  const exportMembers = () => {
+    const rows = filtered.map((m) => ({
+      ລະຫັດ: m.id,
+      ຊື່: m.name,
+      ຊື່ຫຼິ້ນ: m.nickname,
+      ເພດ: m.gender === "F" ? "ຍິງ" : "ຊາຍ",
+      ອາຍຸ: m.age || "",
+      ລຸ້ນ: m.gen,
+      ກຸ່ມ: m.branch,
+      ບົດບາດ: m.role,
+      ບ້ານ: m.village,
+      ເມືອງ: m.district,
+      ແຂວງ: m.province,
+      ສະຖານະ: m.status === "deceased" ? "ເສຍຊີວິດ" : "ມີຊີວິດ",
+      ...(perms.isAuthenticated ? { ເບີໂທ: m.phone, ວັນເກີດ: m.birthdate ?? "" } : {}),
+    }));
+    if (!downloadCsv("members.csv", rows)) toast.error("ບໍ່ມີຂໍ້ມູນໃຫ້ export");
+  };
+
+  // Search filter
+
+  const filtered = members.filter((m) => {
+    if (
+      search.trim() &&
+      !matchesSearchTokens(
+        search,
+        m.name,
+        m.nickname,
+        m.role,
+        m.position,
+        m.village,
+        m.province,
+        m.phone,
+        m.branch,
+        `m${String(m.id).padStart(4, "0")}`,
+        String(m.id),
+      )
+    ) {
+      return false;
+    }
+    const matchGen = filterGen === "all" || String(m.gen) === filterGen;
+    const matchGender = filterGender === "all" || m.gender === filterGender;
+    const matchStatus = filterStatus === "all" || m.status === filterStatus;
+    return matchGen && matchGender && matchStatus;
+  });
+
+  // Quick-pick suggestions for the search box (top 8 matches)
+  const suggestions = search.trim()
+    ? members
+        .filter((m) =>
           matchesSearchTokens(
             search,
             m.name,
             m.nickname,
-            m.role,
-            m.position,
             m.village,
-            m.district,
-            m.province,
-            memberCode(m.id),
+            `m${String(m.id).padStart(4, "0")}`,
+            String(m.id),
           ),
-      ),
-    [members, gen, gender, status, branch, search],
-  );
-  const filtering =
-    search.trim() !== "" || gen !== ALL || gender !== ALL || status !== ALL || branch !== ALL;
+        )
+        .slice(0, 8)
+    : [];
 
-  // Tree: show matches plus their ancestors so the path stays visible.
-  const tree = useMemo(() => {
-    if (!filtering) return { matched: new Set<number>(), visible: null };
-    const matched = new Set(filtered.map((m) => m.id));
-    const visible = new Set(matched);
-    for (const id of matched) for (const a of ancestorIds(id, members)) visible.add(a);
-    return { matched, visible };
-  }, [filtering, filtered, members]);
+  // Tree-view search sets: matches + ancestor paths
+  const { matchedIds, visibleIds } = getTreeSearchSets(search, members);
+  const treeSearching = search.trim().length > 0;
 
-  const stats = useMemo(() => {
-    const alive = members.filter((m) => m.status === "alive").length;
-    return {
-      total: members.length,
-      alive,
-      deceased: members.length - alive,
-      male: members.filter((m) => m.gender === "M").length,
-      female: members.filter((m) => m.gender === "F").length,
-      gens: gens.length,
-    };
-  }, [members, gens]);
-
-  const resetFilters = () => {
-    setSearch("");
-    setGen(ALL);
-    setGender(ALL);
-    setStatus(ALL);
-    setBranch(ALL);
-  };
-
-  const openCreate = () => {
-    setEditing(null);
-    setFormOpen(true);
-  };
-  const openEdit = (m: Member) => {
-    setEditing(m);
-    setFormOpen(true);
-  };
-
-  const afterSave = (m: Member) => {
-    // Keep Leadership / Elders consistent: offer to add the member to that roster.
-    if (m.category === "ຄະນະນຳ" && !leaders.some((l) => l.memberId === m.id)) {
-      toast.info(`${m.name} ຍັງບໍ່ຢູ່ໃນລາຍຊື່ຄະນະນຳ`, {
-        action: {
-          label: "ເພີ່ມ",
-          onClick: () => navigate({ to: "/leadership", search: { add: m.id } }),
-        },
-      });
-    } else if (m.category === "ຜູ້ອາວຸໂສ" && !elders.some((e) => e.memberId === m.id)) {
-      toast.info(`${m.name} ຍັງບໍ່ຢູ່ໃນລາຍຊື່ຜູ້ອາວຸໂສ`, {
-        action: {
-          label: "ເພີ່ມ",
-          onClick: () => navigate({ to: "/elders", search: { add: m.id } }),
-        },
-      });
-    }
-  };
-
-  const confirmDelete = async () => {
-    const m = deleting;
-    if (!m) return;
-    setDeleting(null);
-    const res = await deleteMember(m.id);
-    if (res.ok) {
-      toast.success(`ລຶບ "${m.name}" ແລ້ວ`);
-      if (selected?.id === m.id) select(null);
-    }
-  };
-
-  const exportCsv = () => {
-    const ok = downloadCSV(
-      "members",
-      filtered.map((m) => ({
-        ລະຫັດ: memberCode(m.id),
-        ຊື່: m.name,
-        ຊື່ຫຼິ້ນ: m.nickname,
-        ເພດ: m.gender === "M" ? "ຊາຍ" : "ຍິງ",
-        ວັນເກີດ: m.birthdate ?? "",
-        ອາຍຸ: ageOf(m) ?? "",
-        ລຸ້ນ: m.gen,
-        ກຸ່ມ: m.branch,
-        ຕຳແໜ່ງ: m.role,
-        ທີ່ຢູ່: m.address,
-        ...(perms.isAuthenticated ? { ເບີໂທ: m.phone } : {}),
-        ສະຖານະ: m.status === "alive" ? "ມີຊີວິດ" : "ເສຍຊີວິດ",
-      })),
-    );
-    if (!ok) toast.error("ບໍ່ມີຂໍ້ມູນໃຫ້ສົ່ງອອກ");
-  };
-
-  const statusBadge = (m: Member) => (
-    <StatusBadge tone={m.status === "alive" ? "success" : "neutral"} dot>
-      {m.status === "alive" ? "ມີຊີວິດ" : "ເສຍຊີວິດ"}
-    </StatusBadge>
-  );
-
-  const columns: Column<Member>[] = [
-    {
-      key: "name",
-      header: "ສະມາຊິກ",
-      sortValue: (m) => m.name,
-      cell: (m) => (
-        <div className="flex min-w-0 items-center gap-2.5">
-          <PersonAvatar
-            name={m.name}
-            photo={m.photo}
-            id={m.id}
-            size="sm"
-            muted={m.status === "deceased"}
-          />
-          <div className="min-w-0">
-            <div className="truncate font-medium">{m.name}</div>
-            <div className="truncate text-xs text-muted-foreground">
-              {memberCode(m.id)}
-              {m.nickname ? ` · ${m.nickname}` : ""}
-            </div>
-          </div>
-        </div>
-      ),
-    },
-    { key: "gender", header: "ເພດ", cell: (m) => (m.gender === "M" ? "ຊາຍ" : "ຍິງ") },
-    {
-      key: "age",
-      header: "ອາຍຸ",
-      align: "right",
-      sortValue: (m) => ageOf(m) ?? -1,
-      cell: (m) => <span className="tabular-nums">{ageOf(m) ?? "—"}</span>,
-    },
-    { key: "gen", header: "ລຸ້ນ", sortValue: (m) => m.gen, cell: (m) => `Phaj ${m.gen}` },
-    {
-      key: "role",
-      header: "ຕຳແໜ່ງ",
-      hideBelowLg: true,
-      cell: (m) => <span className="text-sm">{m.role}</span>,
-    },
-    {
-      key: "address",
-      header: "ທີ່ຢູ່",
-      hideBelowLg: true,
-      cell: (m) => (
-        <span className="line-clamp-1 max-w-[220px] text-xs text-muted-foreground">
-          {m.address || "—"}
-        </span>
-      ),
-    },
-    { key: "status", header: "ສະຖານະ", cell: statusBadge },
+  const viewModes = [
+    { id: "tree", Icon: Network, label: "ສາຍຕະກູນ" },
+    { id: "table", Icon: List, label: "ຕາຕະລາງ" },
   ];
 
   return (
-    <PageContainer className="space-y-5">
-      <PageHeader
-        title="ສະມາຊິກຕະກູນ"
-        description="ຄົ້ນຫາ, ຈັດການ ແລະ ເບິ່ງສາຍຕະກູນຂອງສະມາຊິກ"
-        actions={
-          <>
-            <Button variant="outline" size="sm" onClick={exportCsv}>
-              <Download className="h-4 w-4" /> CSV
-            </Button>
-            {canCreate && (
-              <Button size="sm" onClick={openCreate}>
-                <Plus className="h-4 w-4" /> ເພີ່ມສະມາຊິກ
-              </Button>
-            )}
-          </>
-        }
-      />
+    <div className="mx-auto w-full max-w-7xl space-y-6 p-4 md:p-6 lg:p-8">
+      {/* Back button */}
+      <BackToHomeButton />
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <StatCard
-          label="ສະມາຊິກທັງໝົດ"
-          value={stats.total}
-          icon={<Users />}
-          hint={`${stats.gens} ລຸ້ນ`}
-        />
-        <StatCard label="ມີຊີວິດ" value={stats.alive} icon={<UserCheck />} tone="success" />
-        <StatCard label="ເສຍຊີວິດ" value={stats.deceased} icon={<UserX />} tone="neutral" />
-        <StatCard
-          label="ຊາຍ / ຍິງ"
-          value={`${stats.male} / ${stats.female}`}
-          icon={<Users />}
-          tone="info"
-        />
+      {/* Page Header */}
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl md:text-3xl font-bold tracking-tight text-foreground">
+            ສະມາຊິກຕະກູນ
+          </h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            ຄົ້ນຫາ, ຈັດການ ແລະ ເບິ່ງສາຍຕະກູນຂອງສະມາຊິກ
+          </p>
+        </div>
+        <div className="flex gap-2 flex-wrap">
+          {canAdd && (
+            <button
+              onClick={() => setShowAdd(true)}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-semibold shadow-sm hover:bg-primary/90 transition-colors"
+            >
+              <Plus className="w-4 h-4" /> ເພີ່ມສະມາຊິກ
+            </button>
+          )}
+          <button
+            onClick={exportMembers}
+            className="flex items-center gap-1.5 px-4 py-2 rounded-lg border border-border bg-background text-foreground text-sm font-semibold hover:bg-muted transition-colors"
+          >
+            <Download className="w-4 h-4" /> Export
+          </button>
+        </div>
       </div>
 
-      <SectionCard bodyClassName="p-0">
-        <div className="flex flex-col gap-3 border-b border-border p-3 lg:flex-row lg:items-center">
-          <div className="relative min-w-0 flex-1">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-              aria-hidden
-            />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="ຄົ້ນຫາຊື່, ຊື່ຫຼິ້ນ, ບ້ານ, ລະຫັດ (M0001)..."
-              aria-label="ຄົ້ນຫາສະມາຊິກ"
-              className="pl-9"
-            />
+      {/* Stats Grid — leadership-style icon-left cards, mobile-first 2 cols */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        {STATS.map((s) => (
+          <div
+            key={s.label}
+            className="rounded-2xl border bg-card shadow-sm p-3.5 sm:p-4 flex items-center gap-3 min-w-0"
+          >
+            <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-primary/10 flex items-center justify-center flex-shrink-0">
+              <s.Icon className="w-5 h-5 text-primary" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="text-xl sm:text-2xl font-bold text-foreground leading-none tabular-nums">
+                {s.value}
+              </div>
+              <div className="text-[11px] sm:text-xs text-muted-foreground mt-1 truncate">
+                {s.label}
+              </div>
+              {s.hint ? (
+                <div className="text-[10px] sm:text-[11px] text-muted-foreground/70 mt-0.5 truncate">
+                  {s.hint}
+                </div>
+              ) : null}
+            </div>
           </div>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:flex">
-            <NativeSelect
-              aria-label="ລຸ້ນ"
-              value={gen}
-              onChange={(e) => setGen(e.target.value)}
-              className="lg:w-36"
-            >
-              <option value={ALL}>ທຸກລຸ້ນ</option>
-              {gens.map((g) => (
-                <option key={g} value={String(g)}>
-                  {genLabel(g)}
-                </option>
-              ))}
-            </NativeSelect>
-            <NativeSelect
-              aria-label="ເພດ"
-              value={gender}
-              onChange={(e) => setGender(e.target.value)}
-              className="lg:w-28"
-            >
-              <option value={ALL}>ທຸກເພດ</option>
-              <option value="M">ຊາຍ</option>
-              <option value="F">ຍິງ</option>
-            </NativeSelect>
-            <NativeSelect
-              aria-label="ສະຖານະ"
-              value={status}
-              onChange={(e) => setStatus(e.target.value)}
-              className="lg:w-32"
-            >
-              <option value={ALL}>ທຸກສະຖານະ</option>
-              <option value="alive">ມີຊີວິດ</option>
-              <option value="deceased">ເສຍຊີວິດ</option>
-            </NativeSelect>
-            <NativeSelect
-              aria-label="ກຸ່ມ"
-              value={branch}
-              onChange={(e) => setBranch(e.target.value)}
-              className="lg:w-44"
-            >
-              <option value={ALL}>ທຸກກຸ່ມ</option>
-              {branches.map((b) => (
-                <option key={b} value={b}>
-                  {b}
-                </option>
-              ))}
-            </NativeSelect>
-          </div>
-          <Segmented<View>
-            ariaLabel="ຮູບແບບການສະແດງ"
-            value={view}
-            onChange={setView}
-            options={[
-              {
-                value: "table",
-                label: (
-                  <>
-                    <List className="h-3.5 w-3.5" /> ຕາຕະລາງ
-                  </>
-                ),
-              },
-              {
-                value: "tree",
-                label: (
-                  <>
-                    <Network className="h-3.5 w-3.5" /> ສາຍຕະກູນ
-                  </>
-                ),
-              },
-            ]}
+        ))}
+      </div>
+
+      {/* Search + Filters + View Toggle */}
+      <div className="flex flex-wrap gap-2">
+        {/* Search */}
+        <div className="relative flex-1 min-w-0 basis-[160px]">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+          <Input
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setShowSuggestions(true);
+            }}
+            onFocus={() => setShowSuggestions(true)}
+            onBlur={() => setTimeout(() => setShowSuggestions(false), 150)}
+            placeholder="ຄົ້ນຫາຊື່, ຊື່ຫຼິ້ນ, ບ້ານ, ລະຫັດ (m0001)..."
+            className="pl-9 pr-8 text-sm h-9"
           />
-        </div>
-        <div className="flex items-center justify-between px-4 py-2 text-xs text-muted-foreground">
-          <span>
-            ສະແດງ <strong className="text-foreground">{filtered.length}</strong> ຈາກ{" "}
-            {members.length} ຄົນ
-          </span>
-          {filtering && (
+          {search && (
             <button
               type="button"
-              onClick={resetFilters}
-              className="inline-flex items-center gap-1 text-primary hover:underline"
+              onClick={() => setSearch("")}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+              aria-label="ລ້າງການຄົ້ນຫາ"
             >
-              <X className="h-3 w-3" /> ລ້າງຕົວກອງ
+              <X className="h-3.5 w-3.5" />
             </button>
+          )}
+          {showSuggestions && suggestions.length > 0 && (
+            <div className="absolute z-50 top-full mt-1 left-0 right-0 sm:right-auto sm:min-w-[320px] rounded-lg border bg-popover shadow-lg overflow-hidden">
+              {suggestions.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    setSelected(m);
+                    setShowSuggestions(false);
+                    setSearch(m.name);
+                  }}
+                  className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-accent transition-colors"
+                >
+                  <MemberAvatar member={m} className="h-8 w-8 shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium truncate">{m.name}</p>
+                    <p className="text-[11px] text-muted-foreground truncate">
+                      M{String(m.id).padStart(4, "0")}
+                      {m.village ? ` · ບ້ານ${m.village}` : ""}
+                      {m.nickname ? ` · ${m.nickname}` : ""}
+                    </p>
+                  </div>
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/50" />
+                </button>
+              ))}
+            </div>
           )}
         </div>
 
-        {error ? (
-          <ErrorState className="m-4" description={error} onRetry={() => void refresh()} />
-        ) : loading && members.length === 0 ? (
-          <LoadingState variant="table" className="p-4" />
-        ) : view === "table" ? (
-          <DataTable
-            columns={columns}
-            rows={filtered}
-            getRowKey={(m) => m.id}
-            onRowClick={(m) => select(m)}
-            emptyIcon={<Users className="h-6 w-6" />}
-            emptyTitle={filtering ? "ບໍ່ພົບສະມາຊິກຕາມເງື່ອນໄຂ" : "ຍັງບໍ່ມີສະມາຊິກ"}
-            emptyDescription={filtering ? "ລອງປ່ຽນຄຳຄົ້ນຫາ ຫຼື ລ້າງຕົວກອງ" : undefined}
-            emptyAction={
-              filtering ? (
-                <Button size="sm" variant="outline" onClick={resetFilters}>
-                  ລ້າງຕົວກອງ
-                </Button>
-              ) : canCreate ? (
-                <Button size="sm" onClick={openCreate}>
-                  <Plus className="h-4 w-4" /> ເພີ່ມສະມາຊິກ
-                </Button>
-              ) : undefined
-            }
-            mobileCard={(m) => (
-              <div className="flex items-center gap-3">
-                <PersonAvatar
-                  name={m.name}
-                  photo={m.photo}
-                  id={m.id}
-                  muted={m.status === "deceased"}
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm font-medium">{m.name}</div>
-                  <div className="truncate text-xs text-muted-foreground">
-                    {memberCode(m.id)} · Phaj {m.gen}
-                    {ageOf(m) != null ? ` · ${ageOf(m)} ປີ` : ""}
-                  </div>
-                </div>
-                {statusBadge(m)}
-              </div>
-            )}
-          />
-        ) : (
-          <div className="overflow-x-auto p-4">
-            {tree.visible && tree.visible.size === 0 ? (
-              <p className="py-8 text-center text-sm text-muted-foreground">ບໍ່ພົບສະມາຊິກຕາມເງື່ອນໄຂ</p>
-            ) : (
-              <FamilyTree
-                members={members}
-                matched={tree.matched}
-                visible={tree.visible}
-                onSelect={select}
-              />
-            )}
-          </div>
-        )}
-      </SectionCard>
+        {/* Filter toggle */}
+        <Button
+          variant={showFilters ? "secondary" : "outline"}
+          size="sm"
+          onClick={() => setShowFilters(!showFilters)}
+          className="gap-1.5 text-xs h-9 shrink-0"
+        >
+          <Filter className="h-3.5 w-3.5" /> ກັ່ນຕອງ
+        </Button>
 
-      <MemberDetailSheet
-        member={selected}
-        members={members}
-        onClose={() => select(null)}
-        onSelect={select}
-        onEdit={canEdit ? openEdit : undefined}
-        onDelete={canDelete ? setDeleting : undefined}
-        showContact={perms.isAuthenticated}
-      />
+        {/* View mode */}
+        <div className="flex rounded-lg border border-border overflow-hidden shrink-0">
+          {viewModes.map(({ id, Icon: Ic, label }) => (
+            <button
+              key={id}
+              onClick={() => setViewMode(id)}
+              className={`flex items-center gap-1.5 px-3 h-9 text-xs transition-colors ${
+                viewMode === id
+                  ? "bg-muted text-foreground font-medium"
+                  : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
+              }`}
+            >
+              <Ic className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">{label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
 
-      {(canCreate || canEdit) && (
-        <MemberFormDialog
-          open={formOpen}
-          onOpenChange={setFormOpen}
-          member={editing}
-          members={members}
-          onSaved={afterSave}
-        />
+      {/* Advanced Filters */}
+      {showFilters && (
+        <Card className="rounded-xl border bg-card shadow-sm">
+          <CardContent className="p-4 flex flex-wrap gap-3 items-end">
+            <div className="flex flex-col gap-1.5 min-w-[120px]">
+              <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">
+                ລຸ້ນ
+              </label>
+              <Select value={filterGen} onValueChange={setFilterGen}>
+                <SelectTrigger className="h-8 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {[
+                    ["all", "ທັງໝົດ"],
+                    ["1", "ລຸ້ນທີ 1 (Phaj 1)"],
+                    ["2", "ລຸ້ນທີ 2 (Phaj 2)"],
+                    ["3", "ລຸ້ນທີ 3 (Phaj 3)"],
+                    ["4", "ລຸ້ນທີ 4 (Phaj 4)"],
+                    ["5", "ລຸ້ນທີ 5 (Phaj 5)"],
+                    ["6", "ລຸ້ນທີ 6 (Phaj 6)"],
+                  ].map(([v, l]) => (
+                    <SelectItem key={v} value={v} className="text-xs">
+                      {l}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex flex-col gap-1.5 min-w-[120px]">
+              <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">
+                ເພດ
+              </label>
+              <Select value={filterGender} onValueChange={setFilterGender}>
+                <SelectTrigger className="h-8 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {[
+                    ["all", "ທັງໝົດ"],
+                    ["M", "ຊາຍ"],
+                    ["F", "ຍິງ"],
+                  ].map(([v, l]) => (
+                    <SelectItem key={v} value={v} className="text-xs">
+                      {l}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex flex-col gap-1.5 min-w-[120px]">
+              <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">
+                ສະຖານະ
+              </label>
+              <Select value={filterStatus} onValueChange={setFilterStatus}>
+                <SelectTrigger className="h-8 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {[
+                    ["all", "ທັງໝົດ"],
+                    ["alive", "ມີຊີວິດ"],
+                    ["deceased", "ເສຍຊີວິດ"],
+                  ].map(([v, l]) => (
+                    <SelectItem key={v} value={v} className="text-xs">
+                      {l}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setFilterGen("all");
+                setFilterGender("all");
+                setFilterStatus("all");
+                setSearch("");
+              }}
+              className="text-rose-600 hover:text-rose-700 hover:bg-rose-50 text-xs h-8 gap-1.5"
+            >
+              <X className="h-3.5 w-3.5" /> Reset
+            </Button>
+          </CardContent>
+        </Card>
       )}
 
-      <ConfirmDialog
-        open={!!deleting}
-        onOpenChange={(v) => !v && setDeleting(null)}
-        title="ຢືນຢັນການລຶບສະມາຊິກ"
-        description={
-          deleting
-            ? `ລຶບ "${deleting.name}" ອອກຈາກລະບົບ? ລູກຂອງສະມາຊິກນີ້ຈະກາຍເປັນຕົ້ນສາຍ, ການເຂົ້າຮ່ວມກອງທຶນ ແລະ ກິດຈະກຳຈະຖືກລຶບ. ປະຫວັດການເງິນຍັງຄົງຢູ່. ບໍ່ສາມາດກູ້ຄືນໄດ້.`
-            : ""
-        }
-        confirmLabel="ລຶບ"
-        destructive
-        onConfirm={() => void confirmDelete()}
+      {/* Result count */}
+      <p className="text-xs text-muted-foreground">
+        {viewMode === "tree" && treeSearching ? (
+          <>
+            ພົບ <span className="text-primary font-semibold">{matchedIds.size}</span> ຄົນ ໃນສາຍຕະກູນ
+          </>
+        ) : (
+          <>
+            ສະແດງ <span className="text-primary font-semibold">{filtered.length}</span> /{" "}
+            {members.length} ສະມາຊິກ
+          </>
+        )}
+      </p>
+
+      {/* ── TREE VIEW ── */}
+      {viewMode === "tree" && (
+        <Card className="rounded-xl border bg-card shadow-sm">
+          <CardHeader className="flex flex-row items-center gap-2 pb-3 pt-4 px-5 border-b border-border space-y-0">
+            <Network className="h-4 w-4 text-emerald-600" />
+            <span className="text-sm font-semibold text-foreground">ສາຍຕະກູນ</span>
+            {treeSearching && (
+              <Badge variant="secondary" className="ml-2 text-[10px]">
+                ພົບ {matchedIds.size} ຄົນ
+              </Badge>
+            )}
+            <div className="ml-auto flex gap-2">
+              {BRANCHES.map((b) => {
+                const roots = members.filter((m) => !m.parent && m.branch === b);
+                const hasVisible = roots.some((r) => visibleIds.has(r.id));
+                if (treeSearching && !hasVisible) return null;
+                return (
+                  <Badge
+                    key={b}
+                    variant="outline"
+                    className="text-[10px] text-emerald-600 border-emerald-200"
+                  >
+                    {b.split(" (")[0]}
+                  </Badge>
+                );
+              })}
+            </div>
+          </CardHeader>
+          <CardContent className="p-4 overflow-x-auto">
+            <div className="flex flex-col gap-5 min-w-[320px]">
+              {BRANCHES.map((branch) => {
+                const roots = members.filter((m) => !m.parent && m.branch === branch);
+                const visibleRoots = roots.filter((r) => visibleIds.has(r.id));
+                if (visibleRoots.length === 0) return null;
+                return (
+                  <div key={branch}>
+                    <p className="text-[10px] uppercase tracking-widest text-muted-foreground mb-2">
+                      {branch}
+                    </p>
+                    <div className="flex flex-col gap-2">
+                      {visibleRoots.map((root) => (
+                        <TreeNode
+                          key={root.id}
+                          member={root}
+                          allMembers={members}
+                          depth={0}
+                          onSelect={setSelected}
+                          visibleIds={visibleIds}
+                          matchedIds={matchedIds}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* ── GRID VIEW ── */}
+      {viewMode === "grid" && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+          {filtered.map((m) => (
+            <MemberCard
+              key={m.id}
+              member={m}
+              onSelect={setSelected}
+              onEdit={canEditMember ? openEdit : undefined}
+            />
+          ))}
+          {filtered.length === 0 && (
+            <EmptyState onAdd={canAdd ? () => setShowAdd(true) : undefined} />
+          )}
+        </div>
+      )}
+
+      {/* ── TABLE VIEW ── */}
+      {viewMode === "table" && (
+        <Card className="rounded-2xl border bg-card shadow-sm overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm min-w-[640px]">
+              <thead className="bg-gradient-to-r from-emerald-50 to-teal-50/50">
+                <tr className="border-b border-border">
+                  {["ສະມາຊິກ", "ເພດ", "ອາຍຸ", "Phaj", "ຕຳແໜ່ງ", "ທີ່ຢູ່", "ສະຖານະ", ""].map((h) => (
+                    <th
+                      key={h}
+                      className="text-left text-[11px] font-bold text-emerald-700 uppercase tracking-wide px-4 py-3.5 whitespace-nowrap"
+                    >
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/60">
+                {filtered.map((m) => {
+                  const addr =
+                    m.address ||
+                    [m.village, m.province].filter((p) => p && p !== "-").join(", ") ||
+                    "-";
+                  return (
+                    <tr
+                      key={m.id}
+                      onClick={() => setSelected(m)}
+                      className="cursor-pointer hover:bg-emerald-50/50 transition-colors group"
+                    >
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-3">
+                          <MemberAvatar
+                            member={m}
+                            className="h-9 w-9 shrink-0 ring-2 ring-transparent group-hover:ring-emerald-200 transition"
+                          />
+                          <div className="min-w-0">
+                            <p
+                              className={`text-sm font-semibold truncate ${m.status === "deceased" ? "text-muted-foreground" : "text-foreground"}`}
+                            >
+                              {m.name}
+                            </p>
+                            {m.nickname && (
+                              <p className="text-[10px] text-muted-foreground truncate">
+                                @{m.nickname}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-xs text-muted-foreground whitespace-nowrap">
+                        {m.gender === "M" ? "♂ ຊາຍ" : "♀ ຍິງ"}
+                      </td>
+                      <td className="px-4 py-3 text-xs font-medium text-foreground">
+                        {m.age || "-"}
+                      </td>
+                      <td className="px-4 py-3">
+                        <Badge
+                          variant="outline"
+                          className="text-[10px] text-emerald-600 border-emerald-200 bg-emerald-50/50"
+                        >
+                          Phaj {m.gen}
+                        </Badge>
+                      </td>
+                      <td className="px-4 py-3 text-xs text-foreground/80 whitespace-nowrap max-w-[180px] truncate">
+                        {m.role}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-muted-foreground max-w-[200px] truncate">
+                        {addr}
+                      </td>
+                      <td className="px-4 py-3">
+                        <StatusBadge status={m.status} />
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <div className="inline-flex items-center gap-1">
+                          {canEditMember && (
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openEdit(m);
+                              }}
+                              className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-muted-foreground hover:bg-emerald-100 hover:text-emerald-700 transition"
+                              aria-label="ແກ້ໄຂ"
+                              title="ແກ້ໄຂ"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                          {canDeleteMember && (
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setDeletingMember(m);
+                              }}
+                              className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-muted-foreground hover:bg-rose-100 hover:text-rose-700 transition"
+                              aria-label="ລຶບ"
+                              title="ລຶບ"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            {filtered.length === 0 && (
+              <div className="py-10">
+                <EmptyState onAdd={canAdd ? () => setShowAdd(true) : undefined} />
+              </div>
+            )}
+          </div>
+        </Card>
+      )}
+
+      {/* Detail Sheet */}
+      <DetailSheet
+        member={selected}
+        allMembers={members}
+        onClose={() => setSelected(null)}
+        onSelect={setSelected}
+        onEdit={canEditMember ? openEdit : undefined}
       />
-    </PageContainer>
+
+      {/* Add Member Modal */}
+      <AddMemberModal
+        open={showAdd}
+        onOpenChange={setShowAdd}
+        allMembers={members}
+        onAdd={addMember}
+      />
+
+      {/* Edit Member Modal */}
+      <EditMemberModal
+        open={!!editing}
+        onOpenChange={(v: boolean) => {
+          if (!v) setEditing(null);
+        }}
+        member={editing}
+        allMembers={members}
+        onSave={async (patch: MemberInput) => {
+          if (!editing) return;
+          const saved = await updateMember(editing.id, patch);
+          if (!saved) return; // the store already showed the error
+          toast.success("ບັນທຶກການແກ້ໄຂສຳເລັດ");
+          setEditing(null);
+        }}
+      />
+
+      {/* Delete Member Confirmation */}
+      <AlertDialog
+        open={!!deletingMember}
+        onOpenChange={(o) => {
+          if (!o) setDeletingMember(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>ຢືນຢັນການລຶບສະມາຊິກ</AlertDialogTitle>
+            <AlertDialogDescription>
+              {deletingMember
+                ? `ທ່ານກຳລັງລຶບ "${deletingMember.name}". ການກະທຳນີ້ບໍ່ສາມາດກັບຄືນໄດ້ ແລະ ຈະຕັດການເຊື່ອມຕໍ່ກັບລູກ-ພໍ່-ຄູ່ສົມລົດ.`
+                : ""}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>ຍົກເລີກ</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={async () => {
+                const target = deletingMember;
+                setDeletingMember(null);
+                if (!target) return;
+                const removed = await storeDeleteMember(target.id);
+                if (removed) toast.success("ລຶບສະມາຊິກແລ້ວ");
+              }}
+            >
+              ລຶບ
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
   );
 }

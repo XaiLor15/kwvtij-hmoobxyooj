@@ -1,462 +1,395 @@
-import { useEffect, useMemo, useState } from "react";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { Award, Download, Search, UserPlus } from "lucide-react";
-import { toast } from "sonner";
+import { useMemo, useState } from "react";
+import { AddElderModal } from "@/components/elders/add-elder-modal";
+import { DetailPanel } from "@/components/elders/detail-panel";
+import { EditElderModal } from "@/components/elders/edit-elder-modal";
+import { ElderRankRow } from "@/components/elders/elder-rank-row";
+import { PhotoModal } from "@/components/elders/photo-modal";
 import {
-  ConfirmDialog,
-  EmptyState,
-  ErrorState,
-  Field,
-  FieldGrid,
-  FormDialog,
-  LoadingState,
-  NativeSelect,
-  PageContainer,
-  PageHeader,
-  SectionCard,
-  Segmented,
-  StatusBadge,
-} from "@/components/enterprise";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { CreatableCombobox } from "@/components/creatable-combobox";
-import { SearchableMemberSelect } from "@/components/searchable-member-select";
-import { PhotoField } from "@/components/roster/photo-field";
-import { RosterCard } from "@/components/roster/roster-card";
+  Elder,
+  computeCulturalRoles,
+  computeElderStats,
+  quickActions,
+  rankElder,
+} from "@/components/elders/shared";
+import { StatCard } from "@/components/elders/stat-card";
+import { BackToHomeButton } from "@/components/enterprise/back-to-home-button";
+import { downloadCsv } from "@/lib/csv";
 import {
-  ELDER_POSITIONS,
-  ELDER_STATUS_LABEL,
-  addElder,
-  deleteElder,
-  moveElder,
-  setElderActive,
-  updateElder,
-  useEldersState,
-  type ElderInput,
+  addElder as addElderStore,
+  deleteElder as deleteElderStore,
+  updateElder as updateElderStore,
+  useElders,
 } from "@/lib/elders-store";
-import { getMembers, useMembers } from "@/lib/members-data";
-import { usePermissions } from "@/lib/auth-context";
-import { ageFromBirthdate, genLabel } from "@/lib/domain/format";
-import { downloadCSV } from "@/lib/download";
-import { matchesSearchTokens } from "@/lib/utils";
-import { optionalNumber } from "@/lib/search-params";
-import type { Elder, ElderStatus } from "@/lib/domain/types";
+import { useMedia } from "@/lib/media-store";
+import { useMembers } from "@/lib/members-data";
+import { usePermissions } from "@/lib/permissions";
+import { stringList, textOf } from "@/lib/utils";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import {
+  Flame,
+  HeartPulse,
+  Landmark,
+  Medal,
+  Search,
+  TreePine,
+  UserPlus,
+  Users,
+  X,
+} from "lucide-react";
+import { toast } from "sonner";
 
 export const Route = createFileRoute("/elders")({
-  validateSearch: (s: Record<string, unknown>): { add?: number } => ({
-    add: optionalNumber(s.add),
-  }),
   head: () => ({
     meta: [
       { title: "ຜູ້ອາວຸໂສ — ລະບົບຄຸ້ມຄອງຕະກູນ" },
-      { name: "description", content: "ຜູ້ອາວຸໂສ ແລະ ຜູ້ມີບົດບາດສຳຄັນໃນຕະກູນ" },
+      { name: "description", content: "ຜູ້ອາວຸໂສ — ລະບົບຄຸ້ມຄອງຂໍ້ມູນຕະກູນ" },
+      { property: "og:title", content: "ຜູ້ອາວຸໂສ — ລະບົບຄຸ້ມຄອງຕະກູນ" },
+      { property: "og:description", content: "ຜູ້ອາວຸໂສ — ລະບົບຄຸ້ມຄອງຂໍ້ມູນຕະກູນ" },
     ],
   }),
   component: EldersPage,
 });
 
-type StatusFilter = "all" | ElderStatus;
-
 function EldersPage() {
-  const { items: elders, loading, error, refresh } = useEldersState();
-  const members = useMembers();
-  const perms = usePermissions();
-  const params = Route.useSearch();
-  const navigate = useNavigate({ from: "/elders" });
-
+  const navigate = useNavigate();
+  const viewMember = (id?: number) => {
+    if (id) navigate({ to: "/members", search: { member: id } });
+  };
   const [search, setSearch] = useState("");
-  const [status, setStatus] = useState<StatusFilter>("all");
-  const [showHidden, setShowHidden] = useState(false);
-  const [dialog, setDialog] = useState<{ open: boolean; elder: Elder | null; memberId?: number }>({
-    open: false,
-    elder: null,
-  });
-  const [deleting, setDeleting] = useState<Elder | null>(null);
-  const canEdit = perms.canEdit("elders");
-  const memberById = useMemo(() => new Map(members.map((m) => [m.id, m])), [members]);
+  const [filterStatus, setFilterStatus] = useState("all");
+  const [activeTab, setActiveTab] = useState<"grid" | "cultural">("grid");
+  const [selectedElder, setSelectedElder] = useState<Elder | null>(null);
+  const members = useMembers();
+  // Single source of truth: the elders table in the database (realtime).
+  const elderRows = useElders();
+  // Status / gender use the values the stats expect ("living" | "advisor" |
+  // "deceased", "male" | "female"); when an elder is linked to a member, the
+  // member record is the source for deceased status, gender and age.
+  const elders = useMemo<Elder[]>(() => {
+    const byId = new Map(members.map((m) => [m.id, m]));
+    return elderRows.map((r) => {
+      const m = r.memberId ? byId.get(r.memberId) : undefined;
+      const status =
+        m?.status === "deceased"
+          ? "deceased"
+          : r.status === "advisor" || r.status === "deceased" || r.status === "living"
+            ? r.status
+            : r.status === "alive"
+              ? "living"
+              : "living";
+      const gender =
+        r.gender === "male" || r.gender === "female"
+          ? r.gender
+          : m
+            ? m.gender === "F"
+              ? "female"
+              : "male"
+            : r.gender === "F"
+              ? "female"
+              : "male";
+      return {
+        ...(r as unknown as Elder),
+        id: r.id,
+        name: r.name,
+        memberId: r.memberId,
+        lineage: textOf(r.lineage) || r.branch || "",
+        generation: textOf(r.generation) || (m ? `ລຸ້ນທີ ${m.gen}` : ""),
+        province: textOf(r.province) || m?.province || "",
+        age: m?.age || r.age,
+        status,
+        gender,
+        role: textOf(r.role) || r.position,
+        bio: r.bio,
+        image: r.photo ?? textOf(r.image),
+        contributions: stringList(r.contributions),
+        honors: stringList(r.honors),
+      } as Elder;
+    });
+  }, [elderRows, members]);
+  const [showAdd, setShowAdd] = useState(false);
+  const [editing, setEditing] = useState<Elder | null>(null);
+  const selectedElderPhotos = useMedia("elder", selectedElder?.id, "image");
+  const perms = usePermissions();
+  const canAddElder = perms.canCreate("elders");
+  const canEditElder = perms.canEdit("elders");
+  const canDeleteElder = perms.canDelete("elders");
+  const [photoModal, setPhotoModal] = useState<{
+    mode: "upload" | "view";
+    elder: Elder | null;
+  } | null>(null);
 
-  useEffect(() => {
-    if (params.add != null && perms.canCreate("elders")) {
-      setDialog({ open: true, elder: null, memberId: params.add });
-      navigate({ search: {}, replace: true });
-    }
-  }, [params.add, perms, navigate]);
-
-  /** Age from the linked member's birthdate (always current), else stored age. */
-  const ageOf = (e: Elder) => {
-    const m = e.memberId != null ? memberById.get(e.memberId) : undefined;
-    return ageFromBirthdate(m?.birthdate) ?? e.age ?? null;
+  const addElder = (e: Partial<Elder>) => addElderStore(e as Parameters<typeof addElderStore>[0]);
+  const removeElder = async (e: Elder) => {
+    if (typeof window !== "undefined" && !window.confirm(`ຢືນຢັນລຶບ "${e.name}" ?`)) return;
+    setSelectedElder(null);
+    const ok = await deleteElderStore(e.id);
+    if (ok) toast.success("ລຶບຜູ້ອາວຸໂສສຳເລັດ");
   };
 
-  const visible = elders.filter(
-    (e) =>
-      (showHidden || e.active) &&
-      (status === "all" || e.status === status) &&
-      matchesSearchTokens(search, e.name, e.position, e.branch, e.bio),
-  );
-  const count = (s: ElderStatus) => elders.filter((e) => e.active && e.status === s).length;
+  const exportElders = () => {
+    const rows = filtered.map((e) => ({
+      ຊື່: e.name,
+      ອາຍຸ: e.age ?? "",
+      ບົດບາດ: e.position || e.role || "",
+      ລຸ້ນ: e.generation,
+      ສາຍຕະກູນ: e.lineage,
+      ສະຖານະ: e.status === "deceased" ? "ລ່ວງລັບ" : e.status === "advisor" ? "ທີ່ປຶກສາ" : "ມີຊີວິດ",
+    }));
+    if (!downloadCsv("elders.csv", rows)) toast.error("ບໍ່ມີຂໍ້ມູນໃຫ້ export");
+  };
 
-  const exportCsv = () =>
-    downloadCSV(
-      "elders",
-      visible.map((e) => ({
-        ລຳດັບ: e.displayOrder,
-        ຊື່: e.name,
-        ບົດບາດ: e.position,
-        ອາຍຸ: ageOf(e) ?? "",
-        ສະຖານະ: ELDER_STATUS_LABEL[e.status],
-        ກຸ່ມ: e.branch,
-        ຜົນງານ: e.contributions,
-        ກຽດຕິຍົດ: e.honors,
-      })),
-    ) || toast.error("ບໍ່ມີຂໍ້ມູນໃຫ້ສົ່ງອອກ");
+  const filtered = elders.filter((e) => {
+    const q = search.trim().toLowerCase();
+    const matchSearch =
+      !q ||
+      (e.name || "").toLowerCase().includes(q) ||
+      (e.generation || "").toLowerCase().includes(q) ||
+      (e.lineage || "").toLowerCase().includes(q) ||
+      (e.province || "").toLowerCase().includes(q);
+    const matchStatus = filterStatus === "all" || e.status === filterStatus;
+    return matchSearch && matchStatus && e.active !== false;
+  });
 
   return (
-    <PageContainer className="space-y-5">
-      <PageHeader
-        title="ຜູ້ອາວຸໂສ"
-        description="ຜູ້ໃຫຍ່ ແລະ ຜູ້ມີບົດບາດສຳຄັນໃນຕະກູນ — ລຳດັບນີ້ໃຊ້ສະແດງໃນໜ້າຫຼັກ"
-        actions={
-          <>
-            <Button variant="outline" size="sm" onClick={exportCsv}>
-              <Download className="h-4 w-4" /> CSV
-            </Button>
-            {perms.canCreate("elders") && (
-              <Button size="sm" onClick={() => setDialog({ open: true, elder: null })}>
-                <UserPlus className="h-4 w-4" /> ເພີ່ມຜູ້ອາວຸໂສ
-              </Button>
-            )}
-          </>
-        }
-      />
+    <div className="min-h-screen bg-background">
+      <div className="mx-auto w-full max-w-7xl space-y-6 p-4 md:p-6 lg:p-8">
+        {/* Back button */}
+        <BackToHomeButton />
 
-      <SectionCard bodyClassName="p-3">
-        <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
-          <div className="relative min-w-0 flex-1">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-              aria-hidden
-            />
-            <Input
+        {/* Page Header */}
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+          <div>
+            <h1 className="text-2xl md:text-3xl font-bold tracking-tight text-foreground">
+              ຜູ້ອາວຸໂສ
+            </h1>
+            <p className="text-sm text-muted-foreground mt-1">
+              ຜູ້ໃຫຍ່ ແລະ ຜູ້ມີບົດບາດສຳຄັນໃນຕະກູນ
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {canAddElder && (
+              <button
+                onClick={() => setShowAdd(true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 transition-colors shadow-sm"
+              >
+                <UserPlus className="w-4 h-4" /> ເພີ່ມຜູ້ອາວຸໂສ
+              </button>
+            )}
+            <button
+              onClick={exportElders}
+              className="px-4 py-2 rounded-lg border border-border bg-background text-foreground text-sm font-semibold hover:bg-muted transition-colors"
+            >
+              Export
+            </button>
+            <button
+              onClick={() => window.print()}
+              className="px-4 py-2 rounded-lg border border-border bg-background text-foreground text-sm font-semibold hover:bg-muted transition-colors print:hidden"
+            >
+              ພິມ
+            </button>
+          </div>
+        </div>
+
+        {/* Stats */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          {computeElderStats(elders).map((s) => (
+            <StatCard key={s.label} {...s} />
+          ))}
+        </div>
+
+        {/* Search & Filter */}
+        <div className="rounded-xl border bg-card shadow-sm p-4 flex flex-wrap gap-3 items-center">
+          <div className="relative flex-1 min-w-[200px]">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+            <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="ຄົ້ນຫາຊື່, ບົດບາດ..."
-              aria-label="ຄົ້ນຫາ"
-              className="pl-9"
+              placeholder="ຄົ້ນຫາຊື່, ລຸ້ນ, ສາຍຕະກູນ..."
+              className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-border bg-muted text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/30"
             />
           </div>
-          <Segmented<StatusFilter>
-            ariaLabel="ສະຖານະ"
-            value={status}
-            onChange={setStatus}
-            options={[
-              { value: "all", label: "ທັງໝົດ" },
-              { value: "living", label: ELDER_STATUS_LABEL.living, count: count("living") },
-              { value: "advisor", label: ELDER_STATUS_LABEL.advisor, count: count("advisor") },
-              { value: "deceased", label: ELDER_STATUS_LABEL.deceased, count: count("deceased") },
-            ]}
-          />
-          {canEdit && (
-            <Button
-              variant={showHidden ? "secondary" : "ghost"}
-              size="sm"
-              className="self-start lg:self-auto"
-              onClick={() => setShowHidden((v) => !v)}
-            >
-              {showHidden ? "ເຊື່ອງລາຍການທີ່ປິດ" : "ສະແດງລາຍການທີ່ປິດ"}
-            </Button>
-          )}
+          <div className="flex flex-wrap gap-2">
+            {[
+              { key: "all", label: "ທັງໝົດ" },
+              { key: "living", label: "ຍັງມີຊີວິດ", Icon: HeartPulse },
+              { key: "advisor", label: "ທີ່ປຶກສາ", Icon: Medal },
+              { key: "deceased", label: "ລ່ວງລັບ", Icon: Flame },
+            ].map((f) => (
+              <button
+                key={f.key}
+                onClick={() => setFilterStatus(f.key)}
+                className={[
+                  "inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors",
+                  filterStatus === f.key
+                    ? "bg-primary text-primary-foreground"
+                    : "bg-muted text-muted-foreground hover:bg-muted/80",
+                ].join(" ")}
+              >
+                {f.Icon && <f.Icon className="w-3.5 h-3.5" />}
+                {f.label}
+              </button>
+            ))}
+          </div>
         </div>
-      </SectionCard>
 
-      {error ? (
-        <ErrorState description={error} onRetry={() => void refresh()} />
-      ) : loading && !elders.length ? (
-        <LoadingState variant="cards" rows={6} />
-      ) : visible.length === 0 ? (
-        <EmptyState
-          icon={<Award className="h-6 w-6" />}
-          title={elders.length ? "ບໍ່ພົບຕາມເງື່ອນໄຂ" : "ຍັງບໍ່ມີຂໍ້ມູນຜູ້ອາວຸໂສ"}
-        />
-      ) : (
-        <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {visible.map((e) => {
-            const idx = elders.findIndex((x) => x.id === e.id);
-            const m = e.memberId != null ? memberById.get(e.memberId) : undefined;
-            const age = ageOf(e);
-            return (
-              <li key={e.id}>
-                <RosterCard
-                  name={e.name}
-                  photo={e.photo}
-                  id={e.id}
-                  memberId={e.memberId}
-                  title={e.position || "ຜູ້ອາວຸໂສ"}
-                  subtitle={[m ? genLabel(m.gen) : "", age != null ? `${age} ປີ` : "", e.branch]
-                    .filter(Boolean)
-                    .join(" · ")}
-                  active={e.active}
-                  muted={e.status === "deceased"}
-                  badges={
-                    <>
-                      <StatusBadge
-                        tone={
-                          e.status === "living"
-                            ? "success"
-                            : e.status === "advisor"
-                              ? "warning"
-                              : "neutral"
-                        }
-                        dot
-                      >
-                        {ELDER_STATUS_LABEL[e.status]}
-                      </StatusBadge>
-                      {!e.active && <StatusBadge tone="neutral">ເຊື່ອງ</StatusBadge>}
-                    </>
-                  }
-                  body={
-                    (e.bio || e.contributions || e.honors) && (
-                      <div className="space-y-1.5">
-                        {e.bio && <p className="line-clamp-3">{e.bio}</p>}
-                        {e.contributions && (
-                          <p className="text-xs">
-                            <span className="font-medium text-foreground">ຜົນງານ: </span>
-                            {e.contributions}
-                          </p>
-                        )}
-                        {e.honors && (
-                          <p className="text-xs">
-                            <span className="font-medium text-foreground">ກຽດຕິຍົດ: </span>
-                            {e.honors}
-                          </p>
-                        )}
-                      </div>
-                    )
-                  }
-                  actions={{
-                    onEdit: canEdit ? () => setDialog({ open: true, elder: e }) : undefined,
-                    onMove: canEdit ? (d) => void moveElder(e.id, d) : undefined,
-                    onToggleActive: canEdit
-                      ? () => void setElderActive(e.id, !e.active)
-                      : undefined,
-                    onDelete: perms.canDelete("elders") ? () => setDeleting(e) : undefined,
-                    isFirst: idx === 0,
-                    isLast: idx === elders.length - 1,
+        {/* Tabs */}
+        <div className="flex gap-1 bg-muted p-1 rounded-xl w-fit">
+          {[
+            { key: "grid", label: "ລາຍການ", Icon: Users },
+
+            { key: "cultural", label: "ບົດບາດວັດທະນາທຳ", Icon: Landmark },
+          ].map((tab) => (
+            <button
+              key={tab.key}
+              onClick={() => setActiveTab(tab.key as typeof activeTab)}
+              className={[
+                "inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold transition-all",
+                activeTab === tab.key
+                  ? "bg-background text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground",
+              ].join(" ")}
+            >
+              <tab.Icon className="w-4 h-4" />
+              <span className="hidden sm:inline">{tab.label}</span>
+            </button>
+          ))}
+        </div>
+
+        {/* Tab: Grid — ranked by seniority (earliest generation, then earliest birth year, first) */}
+        {activeTab === "grid" && (
+          <div className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              ພົບ <strong className="text-foreground">{filtered.length}</strong> ລາຍການ
+            </p>
+            {filtered.length === 0 ? (
+              <div className="rounded-xl border bg-card shadow-sm py-16 text-center">
+                <X className="w-10 h-10 text-muted-foreground mx-auto mb-3" />
+                <p className="text-muted-foreground">ບໍ່ພົບຜົນການຄົ້ນຫາ</p>
+              </div>
+            ) : (
+              (() => {
+                const ranked = [...filtered].sort((a, b) => rankElder(a) - rankElder(b));
+                return (
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    {ranked.map((elder, idx) => {
+                      const prevGen = idx === 0 ? null : ranked[idx - 1].generation;
+                      const showDivider = elder.generation !== prevGen;
+                      return (
+                        <div key={elder.id} className="contents">
+                          {showDivider && (
+                            <div className="col-span-full flex items-center gap-2 text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1 mt-2">
+                              <TreePine className="w-3.5 h-3.5 text-primary" /> {elder.generation}
+                            </div>
+                          )}
+                          <ElderRankRow
+                            elder={elder}
+                            rank={idx + 1}
+                            onClick={() => setSelectedElder(elder)}
+                            onViewMember={viewMember}
+                            onEdit={canEditElder ? (e) => setEditing(e) : undefined}
+                            onDelete={canDeleteElder ? (e) => removeElder(e) : undefined}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()
+            )}
+          </div>
+        )}
+
+        {/* Tab: Cultural Roles */}
+        {activeTab === "cultural" && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {computeCulturalRoles(elders).map((role, idx) => (
+              <div
+                key={idx}
+                className="rounded-xl border bg-card shadow-sm p-6 hover:-translate-y-1 hover:shadow-md transition-all duration-200 cursor-default"
+              >
+                <div className="w-12 h-12 rounded-2xl bg-primary/10 flex items-center justify-center mb-4">
+                  <role.Icon className="w-6 h-6 text-primary" />
+                </div>
+                <div className="text-base font-bold text-foreground mb-2">{role.title}</div>
+                <p className="text-sm text-muted-foreground leading-relaxed mb-4">{role.desc}</p>
+                <span className="inline-block text-xs font-bold bg-primary/10 text-primary px-3 py-1 rounded-full">
+                  {role.count} ທ່ານ
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Quick Actions */}
+        {canAddElder && (
+          <div className="quick-actions rounded-xl border bg-card shadow-sm p-5">
+            <div className="text-sm font-bold text-foreground mb-4">ການດຳເນີນການດ່ວນ</div>
+            <div className="flex flex-wrap gap-2">
+              {quickActions.map((action) => (
+                <button
+                  key={action.label}
+                  onClick={() => {
+                    if (action.label === "ເພີ່ມຜູ້ອາວຸໂສ") setShowAdd(true);
+                    else if (action.label === "ອັບໂຫຼດຮູບອະດີດ")
+                      setPhotoModal({ mode: "upload", elder: null });
                   }}
-                />
-              </li>
-            );
-          })}
-        </ul>
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-muted text-foreground text-xs font-semibold border border-border hover:bg-primary hover:text-primary-foreground transition-all duration-150"
+                >
+                  <action.Icon className="w-3.5 h-3.5" />
+                  {action.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Detail Panel */}
+      {selectedElder && (
+        <DetailPanel
+          elder={selectedElder}
+          onClose={() => setSelectedElder(null)}
+          onViewMember={viewMember}
+          onEdit={
+            canEditElder
+              ? () => {
+                  setEditing(selectedElder);
+                  setSelectedElder(null);
+                }
+              : undefined
+          }
+          onViewPhotos={() => setPhotoModal({ mode: "view", elder: selectedElder })}
+          hasPhotos={selectedElderPhotos.length > 0}
+        />
       )}
 
-      <ElderDialog
-        open={dialog.open}
-        elder={dialog.elder}
-        presetMemberId={dialog.memberId}
-        existing={elders}
-        onOpenChange={(open) => setDialog((d) => ({ ...d, open }))}
-      />
+      {/* Add Modal */}
+      {showAdd && <AddElderModal onClose={() => setShowAdd(false)} onAdd={addElder} />}
 
-      <ConfirmDialog
-        open={!!deleting}
-        onOpenChange={(v) => !v && setDeleting(null)}
-        title="ລຶບຈາກລາຍຊື່ຜູ້ອາວຸໂສ"
-        description={deleting ? `ລຶບ "${deleting.name}" ອອກຈາກລາຍຊື່ຜູ້ອາວຸໂສ? (ຂໍ້ມູນສະມາຊິກບໍ່ຖືກລຶບ)` : ""}
-        confirmLabel="ລຶບ"
-        destructive
-        onConfirm={async () => {
-          const e = deleting;
-          setDeleting(null);
-          if (e && (await deleteElder(e.id)).ok) toast.success("ລຶບແລ້ວ");
-        }}
-      />
-    </PageContainer>
-  );
-}
+      {/* Edit Modal */}
+      {editing && (
+        <EditElderModal
+          elder={editing}
+          onClose={() => setEditing(null)}
+          onSave={async (patch) => {
+            const id = editing.id;
+            setEditing(null);
+            const ok = await updateElderStore(id, patch);
+            if (ok) toast.success("ບັນທຶກການແກ້ໄຂສຳເລັດ");
+          }}
+        />
+      )}
 
-function blank(memberId?: number): ElderInput {
-  const m = memberId != null ? getMembers().find((x) => x.id === memberId) : undefined;
-  return {
-    memberId: m?.id,
-    name: m?.name ?? "",
-    position: m?.position ?? "",
-    branch: m?.branch ?? "",
-    phone: m?.phone ?? "",
-    bio: "",
-    note: "",
-    photo: m?.photo ?? null,
-    status: m?.status === "deceased" ? "deceased" : "living",
-    contributions: "",
-    honors: "",
-  };
-}
-
-function ElderDialog({
-  open,
-  elder,
-  presetMemberId,
-  existing,
-  onOpenChange,
-}: {
-  open: boolean;
-  elder: Elder | null;
-  presetMemberId?: number;
-  existing: Elder[];
-  onOpenChange: (v: boolean) => void;
-}) {
-  const [form, setForm] = useState<ElderInput>(() => blank());
-  const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
-
-  useEffect(() => {
-    if (!open) return;
-    setForm(elder ? { ...elder } : blank(presetMemberId));
-    setError(null);
-  }, [open, elder, presetMemberId]);
-
-  const set = <K extends keyof ElderInput>(k: K, v: ElderInput[K]) =>
-    setForm((f) => ({ ...f, [k]: v }));
-  const linked = new Set(
-    existing.filter((e) => e.id !== elder?.id && e.memberId != null).map((e) => e.memberId!),
-  );
-
-  async function submit() {
-    if (!form.name.trim()) return setError("ກະລຸນາເລືອກສະມາຊິກ ຫຼື ປ້ອນຊື່");
-    if (form.memberId != null && linked.has(form.memberId)) return setError("ສະມາຊິກນີ້ຢູ່ໃນລາຍຊື່ແລ້ວ");
-    setPending(true);
-    const res = elder ? await updateElder(elder.id, form) : await addElder(form);
-    setPending(false);
-    if (!res.ok) return setError(res.error);
-    toast.success(elder ? "ບັນທຶກແລ້ວ" : "ເພີ່ມຜູ້ອາວຸໂສແລ້ວ");
-    onOpenChange(false);
-  }
-
-  return (
-    <FormDialog
-      open={open}
-      onOpenChange={onOpenChange}
-      title={elder ? "ແກ້ໄຂຜູ້ອາວຸໂສ" : "ເພີ່ມຜູ້ອາວຸໂສ"}
-      icon={<Award className="h-4 w-4" />}
-      onSubmit={submit}
-      pending={pending}
-      error={error}
-      size="lg"
-    >
-      <PhotoField name={form.name} value={form.photo} onChange={(v) => set("photo", v)} />
-      <FieldGrid>
-        <Field label="ສະມາຊິກ" hint="ເຊື່ອມເພື່ອຄຳນວນອາຍຸ ແລະ ລຸ້ນອັດຕະໂນມັດ" className="sm:col-span-2">
-          {(id) => (
-            <SearchableMemberSelect
-              id={id}
-              value={form.memberId ?? null}
-              disabledIds={linked}
-              disabledReason="ຢູ່ໃນລາຍຊື່ແລ້ວ"
-              allowNone
-              onChange={(mid) => {
-                const m = mid != null ? getMembers().find((x) => x.id === mid) : undefined;
-                setForm((f) => ({
-                  ...f,
-                  memberId: m?.id,
-                  name: m?.name ?? f.name,
-                  branch: m?.branch ?? f.branch,
-                  phone: f.phone || m?.phone || "",
-                  photo: f.photo ?? m?.photo ?? null,
-                  status: m?.status === "deceased" ? "deceased" : f.status,
-                }));
-              }}
-            />
-          )}
-        </Field>
-        <Field label="ຊື່" required>
-          {(id) => (
-            <Input id={id} value={form.name} onChange={(e) => set("name", e.target.value)} />
-          )}
-        </Field>
-        <Field label="ບົດບາດ">
-          {(id) => (
-            <CreatableCombobox
-              id={id}
-              className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-base shadow-sm md:text-sm"
-              value={form.position}
-              onChange={(v) => set("position", v)}
-              options={ELDER_POSITIONS}
-              placeholder="ເລືອກ ຫຼື ພິມ..."
-            />
-          )}
-        </Field>
-        <Field label="ສະຖານະ">
-          {(id) => (
-            <NativeSelect
-              id={id}
-              value={form.status}
-              onChange={(e) => set("status", e.target.value as ElderStatus)}
-            >
-              {(Object.keys(ELDER_STATUS_LABEL) as ElderStatus[]).map((s) => (
-                <option key={s} value={s}>
-                  {ELDER_STATUS_LABEL[s]}
-                </option>
-              ))}
-            </NativeSelect>
-          )}
-        </Field>
-        <Field label="ກຸ່ມ">
-          {(id) => (
-            <Input id={id} value={form.branch} onChange={(e) => set("branch", e.target.value)} />
-          )}
-        </Field>
-        <Field label="ເບີໂທ" hint="ເຫັນສະເພາະສະມາຊິກທີ່ເຂົ້າລະບົບ" className="sm:col-span-2">
-          {(id) => (
-            <Input
-              id={id}
-              type="tel"
-              value={form.phone}
-              onChange={(e) => set("phone", e.target.value)}
-            />
-          )}
-        </Field>
-        <Field label="ປະຫວັດຫຍໍ້" className="sm:col-span-2">
-          {(id) => (
-            <Textarea
-              id={id}
-              rows={3}
-              value={form.bio}
-              onChange={(e) => set("bio", e.target.value)}
-            />
-          )}
-        </Field>
-        <Field label="ຜົນງານ / ການປະກອບສ່ວນ">
-          {(id) => (
-            <Textarea
-              id={id}
-              rows={2}
-              value={form.contributions}
-              onChange={(e) => set("contributions", e.target.value)}
-            />
-          )}
-        </Field>
-        <Field label="ກຽດຕິຍົດ">
-          {(id) => (
-            <Textarea
-              id={id}
-              rows={2}
-              value={form.honors}
-              onChange={(e) => set("honors", e.target.value)}
-            />
-          )}
-        </Field>
-        <Field label="ໝາຍເຫດພາຍໃນ" hint="ເຫັນສະເພາະສະມາຊິກທີ່ເຂົ້າລະບົບ" className="sm:col-span-2">
-          {(id) => (
-            <Textarea
-              id={id}
-              rows={2}
-              value={form.note}
-              onChange={(e) => set("note", e.target.value)}
-            />
-          )}
-        </Field>
-      </FieldGrid>
-    </FormDialog>
+      {/* Photo modal — upload or gallery view */}
+      {photoModal && (
+        <PhotoModal
+          mode={photoModal.mode}
+          elder={photoModal.elder}
+          elders={elders}
+          canEdit={perms.canEdit("elders")}
+          onClose={() => setPhotoModal(null)}
+        />
+      )}
+    </div>
   );
 }

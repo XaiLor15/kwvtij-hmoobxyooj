@@ -1,47 +1,130 @@
 # ລະບົບຄຸ້ມຄອງຕະກູນ — Kwv Tij Hmoob Xyooj
 
-ໂປຣເຈັກແຫຼ່ງ (source) ຂອງໄຟລ໌ ZIP ນີ້.
+## ໂຄງສ້າງໂຟນເດີ
 
-## ສິ່ງທີມີຢູ່ໃນໂຟມ
-
-- `src/` — ລະຫັດ React ທັງໝົດ (pages ໃນ `src/routes/`, ຊົ່ວໂມງໃນ `src/components/`, ຂໍ້ມູນ/ເລົ່າเก็บໃນ `src/lib/`)
-- `supabase/migrations/` — ຄຳສັ່ງສ້າງຕະຕາງ, RLS ແລະ Realtime ທັງໝົດ (ລຳດັບຕາມວັນທີ)
-- `supabase/config.toml` — ການຕັ້ງຄ່າພາຍໃນ
-- `public/` — ຮູບ/ໄຟລ໌ທີຂາຍອອກໄປທາງໜ້າ
-- `.env` — ທີ່ຢູ່ backend ແລະ ກุญແຈສາທາລະນະ (publishable) ເທົ່ານັ້ນ
-- `package.json`, `bun.lock`, `tsconfig.json`, `vite.config.ts`, `eslint.config.js`, `components.json`, `.prettierrc`
+- `src/routes/` — ໜ້າຕ່າງໆ (1 ໄຟລ໌ = 1 URL)
+- `src/components/<ໜ້າ>/` — ສ່ວນປະກອບຂອງແຕ່ລະໜ້າ (members, leadership, elders, activities)
+- `src/lib/` — ການເກັບ/ໂຫຼດຂໍ້ມູນ (`*-store.ts`), ສິດ (`access.ts`), ກົດເກນການເງິນ (`fund-finance.ts`), types (`models.ts`)
+- `supabase/migrations/` — ຄຳສັ່ງສ້າງຕາຕະລາງ, RLS (ສິດ) ແລະ Realtime (ລຽງຕາມວັນທີ)
+- `supabase/tests/` — test ກວດສິດໃນຖານຂໍ້ມູນ; `supabase/snippets/` — SQL ບຳລຸງຮັກສາ
+- `tests/` — unit test ແລະ browser smoke test
+- `scripts/` — script ບຳລຸງຮັກສາ (ເຊັ່ນ ຍ້າຍຮູບເກົ່າໄປ Storage)
+- `public/` — ຮູບ/ໄຟລ໌ສາທາລະນະ
+- `.env` — URL ແລະ publishable key (ຄ່າສາທາລະນະ, Lovable ຈັດການ); `.env.example` — ຕົວຢ່າງສຳລັບໂປຣເຈັກໃໝ່. ຫ້າມໃສ່ service-role key ໃນ `.env`
 
 ## ວິທີເປີດໃຊ້
 
-ຕ້ອງການ Node.js 20+ ແລະ bun.
+ຕ້ອງການ Node.js 20+ (ແລະ bun ຫຼື npm).
 
 ```bash
+# ໂປຣເຈັກໃໝ່ເທົ່ານັ້ນ: cp .env.example .env ແລ້ວໃສ່ຄ່າຂອງໂປຣເຈັກ Supabase
 bun install
-bun run dev      # ເປີດຕົວຢ່າງໃນເຄື່ອງ (ໂດຍປົກກະຕິ http://localhost:8080)
-bun run build    # ສ້າງເອກະສານຈຳໜ່າຍ
-bun run lint     # ກວດຮ່າງຮ້າງລະຫັດ
-npm run typecheck # ກວດ TypeScript
-npm test         # unit tests ຂອງ business logic
+bun run dev            # ເປີດໃນເຄື່ອງ (ປົກກະຕິ http://localhost:8080)
+bun run build          # build ສຳລັບ production
+bun run lint
+bun run typecheck
 ```
 
-ລາຍງານການກວດສອບ: [`docs/AUDIT_REPORT.md`](docs/AUDIT_REPORT.md) · ການທົດສອບ browser: [`tests/e2e/`](tests/e2e/README.md)
+## ສິດຂອງຜູ້ໃຊ້
 
-## Deploy ຂຶ້ນ Railway
+| ບົດບາດ                    | ເບິ່ງ                                        | ແກ້ໄຂຂໍ້ມູນຕະກູນ | ລຶບສະມາຊິກ | ການເງິນ / ກອງທຶນ | ຈັດການຜູ້ໃຊ້     |
+| ------------------------- | -------------------------------------------- | ---------------- | ---------- | ---------------- | ---------------- |
+| ຜູ້ຢ້ຽມຊົມ (ບໍ່ login)    | ຂໍ້ມູນສາທາລະນະ (ບໍ່ມີເບີໂທ, ທີ່ຢູ່, ການເງິນ) | ✗                | ✗          | ✗                | ✗                |
+| ລໍຖ້າອະນຸມັດ (login ແລ້ວ) | ຄືກັບຜູ້ຢ້ຽມຊົມ                              | ✗                | ✗          | ✗                | ✗                |
+| ສະມາຊິກ                   | ທັງໝົດ                                       | ✓                | ✗          | ເບິ່ງໄດ້ຢ່າງດຽວ  | ✗                |
+| ຜູ້ດູແລລະບົບ (admin)      | ທັງໝົດ                                       | ✓                | ✓          | ✓                | ✓ (ໜ້າ `/admin`) |
 
-ເບິ່ງ [`docs/DEPLOY_RAILWAY.md`](docs/DEPLOY_RAILWAY.md) — Dockerfile, `railway.json`, `.env.example`,
-script ຍ້າຍຂໍ້ມູນ ແລະ ຂັ້ນຕອນຕັ້ງຄ່າ Supabase ຄົບ.
-
-```bash
-npm run build:node   # build ເປັນ Node server (ສຳລັບ Railway/Docker)
-npm start            # ລັນ server ທີ່ build ແລ້ວ (ໃຊ້ PORT)
-```
+ບັນຊີທີ່ສະໝັກໃໝ່ທຸກບັນຊີ ເລີ່ມເປັນ "ລໍຖ້າອະນຸມັດ". Admin ອະນຸມັດໄດ້ທີ່ໜ້າ `/admin`.
+ສິດເຫຼົ່ານີ້ຖືກບັງຄັບໃຊ້ໃນຖານຂໍ້ມູນ (RLS) — ການຊ່ອນປຸ່ມໃນໜ້າເວັບເປັນພຽງຄວາມສະດວກ.
 
 ## ຖານຂໍ້ມູນ
 
-ຂໍ້ມູນທັງໝົດຢູ່ Lovable Cloud (Supabase). ເມື່ອຍ້າຍໄປໂປຣເຈັກໃໝ່:
+1. ຕັ້ງຄ່າ `SUPABASE_*` ແລະ `VITE_SUPABASE_*` ໃນ `.env` ໃຫ້ກົງກັບໂປຣເຈັກ.
+2. ແລ່ນ `supabase/migrations/*.sql` ຕາມລຳດັບຊື່ໄຟລ໌ (ເກົ່າ → ໃໝ່).
+3. ເປີດ Auth (email, Google) ໃນ dashboard.
 
-1. ຕັ້ງຄ່າ `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_PROJECT_ID` ໃນ `.env` ໃຫ້ຕົງກັບໂປຣເຈັກໃໝ່.
-2. ນຳ `supabase/migrations/*.sql` ເຂົ້າຖານຂໍ້ມູນໃໝ່ ຕາມລຳດັບຊື່ໄຟລ໌ (ເກົ່າ → ໃໝ່).
-3. ຕັ້ງຄ່າ Auth (email, Google) ໃນ dashboard ຂອງ Lovable Cloud ໃຫ້ເປີດໃຊ້.
+### ຕັ້ງ admin ຄົນທຳອິດ
 
-ໝາຍເຫດ: `.env` ໃນໂຟມນີ້ມີແຕ່ຄ່າທີເປີດເຜີຍໄດ້ (URL + publishable key) — ບໍ່ມີກุญລັບ.
+ສະໝັກບັນຊີຜ່ານໜ້າ `/login` ກ່ອນ, ແລ້ວແລ່ນໃນ SQL editor (ປ່ຽນອີເມວ):
+
+```sql
+DELETE FROM public.user_roles
+WHERE user_id = (SELECT id FROM auth.users WHERE email = 'admin@example.com');
+INSERT INTO public.user_roles (user_id, role)
+SELECT id, 'admin' FROM auth.users WHERE email = 'admin@example.com';
+```
+
+ຫຼັງຈາກນັ້ນ ເຂົ້າໜ້າ `/admin` ເພື່ອອະນຸມັດຄົນອື່ນ.
+
+> **ສຳຄັນ (ຫຼັງອັບເດດ migration `20261109120000`):** ບັນຊີທີ່ສະໝັກໄວ້ກ່ອນໜ້ານີ້ ຍັງເປັນ "ສະມາຊິກ" ຢູ່.
+> ໃຫ້ admin ກວດລາຍຊື່ໃນ `/admin` ແລະ ປ່ຽນບັນຊີທີ່ບໍ່ຮູ້ຈັກ ເປັນ "ລໍຖ້າອະນຸມັດ".
+
+### ຮູບ, ວິດີໂອ ແລະ ເອກະສານ (Supabase Storage)
+
+Migration `20261110090000` ສ້າງ bucket ໃຫ້ອັດຕະໂນມັດ:
+
+| Bucket                     | ໃຊ້ສຳລັບ                                           | ໃຜເບິ່ງໄດ້                           | ໃຜອັບໂຫຼດ/ລຶບໄດ້ |
+| -------------------------- | -------------------------------------------------- | ------------------------------------ | ---------------- |
+| `clan-media` (public)      | ຮູບກິດຈະກຳ, ຮູບ/ວິດີໂອຂ່າວ, ຮູບຜູ້ອາວຸໂສ           | ທຸກຄົນ                               | ສະມາຊິກ, admin   |
+| `clan-documents` (private) | ເອກະສານ (ສຳຮອງໄວ້ສຳລັບໜ້າເອກະສານ — ຍັງບໍ່ມີໜ້າ UI) | ສະມາຊິກ, admin (ລິ້ງໝົດອາຍຸ 10 ນາທີ) | ສະມາຊິກ, admin   |
+
+ຂີດຈຳກັດ: ຮູບ 10 MB (ຫຍໍ້ເປັນ 1920px ອັດຕະໂນມັດ), ວິດີໂອ 50 MB, ເອກະສານ 25 MB.
+
+ຮູບກິດຈະກຳເກົ່າທີ່ເກັບເປັນ base64 ໃນຖານຂໍ້ມູນ ຍັງສະແດງໄດ້ຢູ່. ເພື່ອຍ້າຍໄປ Storage (ແນະນຳ):
+
+```bash
+SUPABASE_URL=https://xxx.supabase.co SUPABASE_SERVICE_ROLE_KEY=... node scripts/migrate-gallery-to-storage.mjs          # ກວດເບິ່ງກ່ອນ
+SUPABASE_URL=https://xxx.supabase.co SUPABASE_SERVICE_ROLE_KEY=... node scripts/migrate-gallery-to-storage.mjs --apply  # ຍ້າຍແທ້
+```
+
+(service-role key ໃຊ້ໃນເຄື່ອງຕົນເອງເທົ່ານັ້ນ — ຫ້າມໃສ່ໃນ `.env` ຂອງໜ້າເວັບ)
+
+### ຄວາມສຳພັນຄອບຄົວ
+
+- `members.parent_id` = ພໍ່ (ສາຍຕະກູນ / ລຸ້ນ). ຖານຂໍ້ມູນສ້າງ/ລຶບແຖວ `member_relations` ທີ່ກົງກັນໃຫ້ເອງ.
+- ແມ່ ແລະ ຄູ່ສົມລົດ ເກັບໃນ `member_relations`; ຄູ່ສົມລົດຖືກບັນທຶກທັງສອງທິດອັດຕະໂນມັດ.
+
+## ການທົດສອບ
+
+| ຄຳສັ່ງ                               | ກວດຫຍັງ                                                 | ຕ້ອງການ                               |
+| ------------------------------------ | ------------------------------------------------------- | ------------------------------------- |
+| `npm test`                           | logic ການເງິນ, ສິດ, ການບັນທຶກຂອງ store (Supabase ຈຳລອງ) | Node 22.6+                            |
+| `npm run test:db`                    | migration ທັງໝົດ + ສິດ RLS (67 ກໍລະນີ)                  | PostgreSQL 16, `DATABASE_URL`         |
+| `npm run test:e2e`                   | ທຸກໜ້າເປີດໄດ້ ແລະ ຜູ້ຢ້ຽມຊົມບໍ່ເຫັນປຸ່ມແກ້ໄຂ            | `npm run dev` ກຳລັງແລ່ນ, `playwright` |
+| `npm run lint` / `npm run typecheck` | ຄຸນນະພາບໂຄດ / type                                      | —                                     |
+
+```bash
+DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres npm run test:db
+BASE_URL=http://127.0.0.1:8080 npm run test:e2e
+```
+
+`test:db` ສ້າງຖານຂໍ້ມູນຊົ່ວຄາວຊື່ `rls_test` ໃນ server ນັ້ນ (ລຶບ/ສ້າງໃໝ່ທຸກຄັ້ງ) — ຫ້າມຊີ້ໄປຫາຖານຂໍ້ມູນຈິງ.
+GitHub Actions (`.github/workflows/ci.yml`) ແລ່ນທັງໝົດນີ້ທຸກຄັ້ງທີ່ push / ເປີດ PR.
+
+## ບຳລຸງຮັກສາ
+
+### ລຶບຂໍ້ມູນຕົວຢ່າງ (demo)
+
+Migration ທຳອິດໃສ່ຂໍ້ມູນຕົວຢ່າງ (ສະມາຊິກ 15 ຄົນ, ກິດຈະກຳ 5, ທຸລະກຳ 15, ຂ່າວ 3). ຖ້າຍັງບໍ່ໄດ້ລຶບ, ແລ່ນ
+`supabase/snippets/remove-demo-data.sql` ໃນ SQL editor: ມັນລຶບ **ສະເພາະແຖວທີ່ຍັງເປັນຄ່າຕົວຢ່າງເດີມ**
+(ແຖວທີ່ມີຄົນແກ້ໄຂແລ້ວຈະຖືກເກັບໄວ້), ສະແດງຈຳນວນ, ແລ້ວໃຫ້ເລືອກ `COMMIT` ຫຼື `ROLLBACK`.
+
+### Dependency
+
+ແນະນຳໃຫ້ແລ່ນໃນ Lovable / ເຄື່ອງທີ່ເຂົ້າເຖິງ package registry ໄດ້ (ຈະອັບເດດ `bun.lock`):
+
+```bash
+# ລຶບ package ທີ່ບໍ່ມີໂຄດໃຊ້ແລ້ວ
+bun remove @radix-ui/react-accordion @radix-ui/react-aspect-ratio @radix-ui/react-collapsible @radix-ui/react-context-menu @radix-ui/react-hover-card @radix-ui/react-menubar @radix-ui/react-navigation-menu @radix-ui/react-radio-group @radix-ui/react-scroll-area @radix-ui/react-slider @radix-ui/react-switch @radix-ui/react-toggle @radix-ui/react-toggle-group embla-carousel-react input-otp react-day-picker react-hook-form react-resizable-panels recharts vaul
+# ອັບເດດເຄື່ອງມື build ທີ່ມີຊ່ອງໂຫວ່ (vite, postcss, …) — ບໍ່ກະທົບໂຄດທີ່ຜູ້ໃຊ້ດາວໂຫຼດ
+bun update vite
+```
+
+### ທົດສອບສິດ (RLS) ໃນ staging
+
+ຖ້າຢາກກວດໃນໂປຣເຈັກ Supabase ທີ່ migration ແລ່ນແລ້ວ (ທຸກຢ່າງ rollback, ບໍ່ປ່ຽນຂໍ້ມູນ — ແນະນຳ staging ເທົ່ານັ້ນ):
+
+```bash
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/rls_phase1.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/rls_phase2.sql
+```

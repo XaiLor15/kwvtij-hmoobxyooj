@@ -1,92 +1,183 @@
-// Treasury (transactions) store — public.transactions. Members only (RLS).
-import { createRealtimeStore, num, optNum, str, type Result } from "@/lib/store/realtime-store";
-import { newTransactionId } from "@/lib/domain/finance";
-import type { Transaction, TxDirection } from "@/lib/domain/types";
+// Treasury (transactions) store — public.transactions, realtime-synced.
+// Readable by approved members/admins only; writable by admins only (RLS).
+import { supabase } from "@/integrations/supabase/client";
+import type { Database } from "@/integrations/supabase/types";
+import { assertPermission } from "@/lib/access";
+import { canReadPrivate, onRoleChange, whenRoleReady } from "@/lib/auth-state";
+import { newId } from "@/lib/ids";
+import type { Transaction } from "@/lib/models";
+import { createStore, runOptimistic, watchTable } from "@/lib/store-kit";
 
-export { eventTotals } from "@/lib/domain/finance";
+type TxRow = Database["public"]["Tables"]["transactions"]["Row"];
+type TxWrite = Database["public"]["Tables"]["transactions"]["Update"];
 
-function fromRow(r: Record<string, unknown>): Transaction {
+function fromRow(r: TxRow): Transaction {
   return {
-    id: str(r.id),
-    createdAt: num(r.created_at, 0),
-    date: str(r.date),
-    direction: (r.direction === "expense" ? "expense" : "income") as TxDirection,
-    amount: Math.abs(num(r.amount)),
-    description: str(r.description),
-    eventId: optNum(r.event_id),
-    eventTitle: str(r.event_title),
-    category: r.category ? str(r.category) : undefined,
-    memberId: optNum(r.member_id),
-    type: str(r.type),
-    contributor: str(r.contributor),
-    method: str(r.method),
-    note: str(r.note),
+    id: r.id,
+    createdAt: Number(r.created_at ?? Date.now()),
+    date: r.date ?? "",
+    direction: r.direction === "expense" ? "expense" : "income",
+    amount: Number(r.amount ?? 0),
+    description: r.description ?? "",
+    eventId: r.event_id ?? undefined,
+    eventTitle: r.event_title ?? "",
+    category: r.category ?? undefined,
+    memberId: r.member_id ?? undefined,
+    type: r.type ?? "",
+    contributor: r.contributor ?? "",
+    method: r.method ?? "",
+    note: r.note ?? "",
   };
 }
 
-const store = createRealtimeStore<Transaction>({
-  table: "transactions",
-  module: "finance",
-  label: "ທຸລະກຳ",
-  fromRow,
-  getId: (t) => t.id,
-  requiresAuth: true,
-  order: [{ column: "date", ascending: false }],
-  sort: (a, b) => (b.date === a.date ? b.createdAt - a.createdAt : b.date.localeCompare(a.date)),
-});
+const COLUMN: Partial<Record<keyof Transaction, keyof TxWrite>> = {
+  id: "id",
+  createdAt: "created_at",
+  date: "date",
+  direction: "direction",
+  amount: "amount",
+  description: "description",
+  eventId: "event_id",
+  eventTitle: "event_title",
+  category: "category",
+  memberId: "member_id",
+  type: "type",
+  contributor: "contributor",
+  method: "method",
+  note: "note",
+};
 
-export const useTransactions = store.useItems;
-export const useTransactionsState = store.useStore;
-export const refreshTransactions = store.refresh;
-
-export interface TransactionInput {
-  direction: TxDirection;
-  date: string;
-  amount: number;
-  type: string;
-  category?: string;
-  eventId?: number | null;
-  eventTitle?: string;
-  memberId?: number | null;
-  contributor?: string;
-  method?: string;
-  note?: string;
+function toRow(t: Partial<Transaction>): TxWrite {
+  const row: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(t)) {
+    const col = COLUMN[k as keyof Transaction];
+    if (col) row[col] = v ?? null;
+  }
+  return row as TxWrite;
 }
 
-function toRow(t: TransactionInput) {
-  return {
-    date: t.date,
-    direction: t.direction,
-    amount: Math.abs(Number(t.amount) || 0),
-    type: t.type,
-    category: t.category || null,
-    event_id: t.eventId ?? null,
-    event_title: t.eventTitle || null,
-    member_id: t.memberId ?? null,
-    contributor: t.contributor?.trim() || null,
-    method: t.method || null,
-    note: t.note?.trim() || null,
-    description: t.note?.trim() || t.category || t.type,
+const store = createStore<Transaction[]>([], init);
+let hydrateSeq = 0;
+
+async function hydrate(): Promise<void> {
+  const seq = ++hydrateSeq;
+  if (!canReadPrivate(await whenRoleReady())) {
+    if (seq === hydrateSeq) store.set([]); // never keep finance data after logout
+    return;
+  }
+  const { data, error } = await supabase
+    .from("transactions")
+    .select("*")
+    .order("created_at", { ascending: false });
+  if (seq !== hydrateSeq) return;
+  if (error) {
+    console.error("tx hydrate", error);
+    return;
+  }
+  store.set((data ?? []).map(fromRow));
+}
+
+function init(): void {
+  void hydrate();
+  onRoleChange(() => void hydrate());
+  watchTable<TxRow>("transactions", {
+    onInsert(row) {
+      if (!store.get().some((t) => t.id === row.id)) store.update((l) => [fromRow(row), ...l]);
+    },
+    onUpdate(row) {
+      store.update((l) => l.map((t) => (t.id === row.id ? fromRow(row) : t)));
+    },
+    onDelete(old) {
+      store.update((l) => l.filter((t) => t.id !== old.id));
+    },
+  });
+}
+
+export type NewTransaction = Partial<Transaction> & Pick<Transaction, "direction" | "amount">;
+
+/** Admin only. Returns the new id, or null when not saved. */
+export async function addTransaction(t: NewTransaction): Promise<string | null> {
+  if (!assertPermission("create", "finance")) return null;
+  const item: Transaction = {
+    id: newId("TXN"),
+    createdAt: Date.now(),
+    date: new Date().toISOString().slice(0, 10),
+    description: "",
+    eventTitle: "",
+    type: "",
+    contributor: "",
+    method: "",
+    note: "",
+    ...t,
   };
+  const ok = await runOptimistic(
+    store,
+    (l) => [item, ...l],
+    () =>
+      supabase
+        .from("transactions")
+        .insert(toRow(item) as Database["public"]["Tables"]["transactions"]["Insert"]),
+    "ບັນທຶກບໍ່ສຳເລັດ",
+  );
+  return ok ? item.id : null;
 }
 
-export function addTransaction(t: TransactionInput): Promise<Result<Transaction>> {
-  return store.insert({ id: newTransactionId(), created_at: Date.now(), ...toRow(t) });
+export async function updateTransaction(id: string, patch: Partial<Transaction>): Promise<boolean> {
+  if (!assertPermission("edit", "finance")) return false;
+  const { id: _ignored, ...rest } = patch;
+  return runOptimistic(
+    store,
+    (l) => l.map((t) => (t.id === id ? { ...t, ...rest } : t)),
+    () => supabase.from("transactions").update(toRow(rest)).eq("id", id),
+    "ອັບເດດບໍ່ສຳເລັດ",
+  );
 }
 
-export function updateTransaction(id: string, t: TransactionInput): Promise<Result<Transaction>> {
-  return store.update(id, toRow(t));
+export async function deleteTransaction(id: string): Promise<boolean> {
+  if (!assertPermission("delete", "finance")) return false;
+  return runOptimistic(
+    store,
+    (l) => l.filter((t) => t.id !== id),
+    () => supabase.from("transactions").delete().eq("id", id),
+    "ລຶບບໍ່ສຳເລັດ",
+  );
 }
 
-export function deleteTransaction(id: string): Promise<Result<null>> {
-  return store.remove(id);
+/**
+ * Deletes every income record credited to this member (same rule as
+ * fund-finance isDonation: direction "income", linked by memberId).
+ * Returns the number deleted, or -1 when the delete failed (nothing changed).
+ */
+export async function cascadeDeleteMemberDonations(memberId: number): Promise<number> {
+  if (!assertPermission("delete", "finance")) return -1;
+  const targets = store.get().filter((t) => t.memberId === memberId && t.direction === "income");
+  if (targets.length === 0) return 0;
+  const ids = new Set(targets.map((t) => t.id));
+  const ok = await runOptimistic(
+    store,
+    (l) => l.filter((t) => !ids.has(t.id)),
+    () =>
+      supabase
+        .from("transactions")
+        .delete()
+        .in("id", [...ids]),
+    "ລຶບປະຫວັດການບໍລິຈາກບໍ່ສຳເລັດ",
+  );
+  return ok ? targets.length : -1;
 }
 
-/** Delete every income transaction linked to a member (used when removing a fund member). */
-export function deleteMemberIncome(memberId: number): Promise<Result<null>> {
-  const ids = store
-    .getItems()
-    .filter((t) => t.memberId === memberId && t.direction === "income")
-    .map((t) => t.id);
-  return store.removeWhere("id", ids);
+export function useTransactions(): Transaction[] {
+  return store.use();
+}
+
+/** Income / expense / balance of one event. */
+export function eventTotals(txns: readonly Transaction[], eventId: number | null | undefined) {
+  let income = 0;
+  let expense = 0;
+  for (const t of txns) {
+    if (t.eventId !== eventId) continue;
+    if (t.direction === "expense") expense += Math.abs(t.amount);
+    else income += Math.abs(t.amount);
+  }
+  return { income, expense, balance: income - expense };
 }

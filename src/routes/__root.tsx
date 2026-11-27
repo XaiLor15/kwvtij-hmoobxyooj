@@ -22,7 +22,9 @@ function NotFoundComponent() {
       <div className="max-w-md text-center">
         <h1 className="text-7xl font-bold text-foreground">404</h1>
         <h2 className="mt-4 text-xl font-semibold text-foreground">ບໍ່ພົບໜ້ານີ້</h2>
-        <p className="mt-2 text-sm text-muted-foreground">ໜ້າທີ່ທ່ານກຳລັງຊອກຫາ ບໍ່ມີຢູ່ ຫຼື ຖືກຍ້າຍໄປແລ້ວ.</p>
+        <p className="mt-2 text-sm text-muted-foreground">
+          ໜ້າທີ່ທ່ານກຳລັງຊອກຫາ ບໍ່ມີຢູ່ ຫຼື ຖືກຍ້າຍໄປແລ້ວ.
+        </p>
         <div className="mt-6">
           <Link
             to="/"
@@ -46,8 +48,12 @@ function ErrorComponent({ error, reset }: { error: unknown; reset: () => void })
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
-        <h1 className="text-xl font-semibold tracking-tight text-foreground">ບໍ່ສາມາດໂຫຼດໜ້ານີ້ໄດ້</h1>
-        <p className="mt-2 text-sm text-muted-foreground">ມີບັນຫາເກີດຂຶ້ນ ກະລຸນາລອງໃໝ່ ຫຼື ກັບໄປໜ້າຫຼັກ.</p>
+        <h1 className="text-xl font-semibold tracking-tight text-foreground">
+          ບໍ່ສາມາດໂຫຼດໜ້ານີ້ໄດ້
+        </h1>
+        <p className="mt-2 text-sm text-muted-foreground">
+          ມີບັນຫາເກີດຂຶ້ນ ກະລຸນາລອງໃໝ່ ຫຼື ກັບໄປໜ້າຫຼັກ.
+        </p>
         <div className="mt-6 flex flex-wrap justify-center gap-2">
           <button
             onClick={() => {
@@ -78,11 +84,17 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { title: "ລະບົບຄຸ້ມຄອງຕະກູນ" },
       { name: "description", content: "ລະບົບຄຸ້ມຄອງຂໍ້ມູນສະມາຊິກ, ກິດຈະກຳ ແລະ ການເງິນຕະກູນ" },
       { property: "og:title", content: "ລະບົບຄຸ້ມຄອງຕະກູນ" },
-      { property: "og:description", content: "ລະບົບຄຸ້ມຄອງຂໍ້ມູນສະມາຊິກ, ກິດຈະກຳ ແລະ ການເງິນຕະກູນ" },
+      {
+        property: "og:description",
+        content: "ລະບົບຄຸ້ມຄອງຂໍ້ມູນສະມາຊິກ, ກິດຈະກຳ ແລະ ການເງິນຕະກູນ",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
       { name: "twitter:title", content: "ລະບົບຄຸ້ມຄອງຕະກູນ" },
-      { name: "twitter:description", content: "ລະບົບຄຸ້ມຄອງຂໍ້ມູນສະມາຊິກ, ກິດຈະກຳ ແລະ ການເງິນຕະກູນ" },
+      {
+        name: "twitter:description",
+        content: "ລະບົບຄຸ້ມຄອງຂໍ້ມູນສະມາຊິກ, ກິດຈະກຳ ແລະ ການເງິນຕະກູນ",
+      },
       {
         property: "og:image",
         content:

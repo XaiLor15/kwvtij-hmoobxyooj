@@ -1,126 +1,158 @@
-// News store — public.news.
-// `published` (draft support) is added by migration 20261119000100; until
-// then every row counts as published and the draft option is hidden.
-import { useSyncExternalStore } from "react";
-import type { SupabaseClient } from "@supabase/supabase-js";
-import { supabase as typedClient } from "@/integrations/supabase/client";
-import { createRealtimeStore, num, str, strArray, type Result } from "@/lib/store/realtime-store";
-import type { NewsItem } from "@/lib/domain/types";
+// News store — public.news, realtime-synced. Attached media live in
+// media_items / Storage; comments in comments-store.
+import { toast } from "sonner";
+import { supabase } from "@/integrations/supabase/client";
+import type { Database, Json } from "@/integrations/supabase/types";
+import { assertPermission } from "@/lib/access";
+import { purgeOwnerMedia } from "@/lib/media-store";
+import type { NewsItem } from "@/lib/models";
+import { createStore, runOptimistic, watchTable } from "@/lib/store-kit";
+
+type NewsRow = Database["public"]["Tables"]["news"]["Row"];
+type NewsWrite = Database["public"]["Tables"]["news"]["Update"];
 
 export const NEWS_CATEGORIES = ["ປະກາດ", "ກິດຈະກຳ", "ປະຊຸມ", "ການເງິນ", "ລຳລຶກ", "ດ່ວນ"];
 
-let supportsDrafts = false;
-const draftListeners = new Set<() => void>();
-function markDraftSupport() {
-  if (supportsDrafts) return;
-  supportsDrafts = true;
-  draftListeners.forEach((l) => l());
-}
-
-function fromRow(r: Record<string, unknown>): NewsItem {
-  if ("published" in r) markDraftSupport();
+function fromRow(r: NewsRow): NewsItem {
   return {
-    id: num(r.id),
-    title: str(r.title, "ບໍ່ມີຫົວຂໍ້"),
-    summary: str(r.summary),
-    content: str(r.content),
-    category: str(r.category, NEWS_CATEGORIES[0]),
-    author: str(r.author),
-    date: str(r.date),
-    tags: strArray(r.tags),
-    views: num(r.views),
-    comments: num(r.comments),
+    id: r.id,
+    title: r.title ?? "ບໍ່ມີຫົວຂໍ້",
+    summary: r.summary ?? "",
+    content: r.content ?? "",
+    category: r.category ?? NEWS_CATEGORIES[0],
+    author: r.author ?? "ບໍ່ລະບຸ",
+    date: r.date ?? "",
+    tags: Array.isArray(r.tags) ? (r.tags as string[]) : [],
+    views: r.views ?? 0,
+    comments: r.comments ?? 0,
     pinned: !!r.pinned,
     featured: !!r.featured,
     urgent: !!r.urgent,
-    published: r.published !== false,
-    image: r.image ? str(r.image) : null,
+    image: r.image ?? null,
   };
 }
 
-const store = createRealtimeStore<NewsItem>({
-  table: "news",
-  module: "news",
-  label: "ຂ່າວ",
-  fromRow,
-  getId: (n) => n.id,
-  order: [{ column: "date", ascending: false }],
-  // Pinned first, then newest.
-  sort: (a, b) =>
-    Number(b.pinned) - Number(a.pinned) || b.date.localeCompare(a.date) || b.id - a.id,
-});
+// Only these fields are ever written; views/comments are maintained by the database.
+const EDITABLE = [
+  "title",
+  "summary",
+  "content",
+  "category",
+  "author",
+  "date",
+  "tags",
+  "pinned",
+  "featured",
+  "urgent",
+  "image",
+] as const;
+function toRow(patch: Partial<NewsItem>): NewsWrite {
+  const row: Record<string, unknown> = {};
+  for (const k of EDITABLE)
+    if (k in patch) row[k] = k === "tags" ? ((patch.tags ?? []) as Json) : patch[k];
+  return row as NewsWrite;
+}
 
-export const useNews = store.useItems;
-export const useNewsState = store.useStore;
+const store = createStore<NewsItem[]>([], init);
 
-/** Whether the database has the `published` column (draft support). */
-export function useNewsSupportsDrafts(): boolean {
-  return useSyncExternalStore(
-    (cb) => {
-      draftListeners.add(cb);
-      return () => draftListeners.delete(cb);
+async function hydrate(): Promise<void> {
+  const { data, error } = await supabase.from("news").select("*").order("id", { ascending: false });
+  if (error) {
+    console.error("news hydrate", error);
+    return;
+  }
+  store.set((data ?? []).map(fromRow));
+}
+
+function init(): void {
+  void hydrate();
+  watchTable<NewsRow>("news", {
+    onInsert(row) {
+      if (!store.get().some((n) => n.id === row.id)) store.update((l) => [fromRow(row), ...l]);
     },
-    () => supportsDrafts,
-    () => false,
+    onUpdate(row) {
+      store.update((l) => l.map((n) => (n.id === row.id ? fromRow(row) : n)));
+    },
+    onDelete(old) {
+      store.update((l) => l.filter((n) => n.id !== old.id));
+    },
+  });
+}
+
+export type NewsInput = Partial<Omit<NewsItem, "id" | "views" | "comments">>;
+
+/** Returns the saved news item, or null (the error was already shown). */
+export async function addNews(data: NewsInput): Promise<NewsItem | null> {
+  if (!assertPermission("create", "news")) return null;
+  const item: NewsInput = {
+    title: data.title?.trim() || "ບໍ່ມີຫົວຂໍ້",
+    summary: data.summary?.trim() || "",
+    content: data.content?.trim() || "",
+    category: data.category || NEWS_CATEGORIES[0],
+    author: data.author?.trim() || "ບໍ່ລະບຸ",
+    date: data.date || new Date().toISOString().slice(0, 10),
+    tags: Array.isArray(data.tags) ? data.tags : [],
+    pinned: !!data.pinned,
+    featured: !!data.featured,
+    urgent: !!data.urgent,
+    image: typeof data.image === "string" && /^https?:/.test(data.image) ? data.image : null,
+  };
+  const { data: inserted, error } = await supabase
+    .from("news")
+    .insert(toRow(item))
+    .select("*")
+    .single();
+  if (error || !inserted) {
+    console.error("addNews", error);
+    toast.error("ບັນທຶກບໍ່ສຳເລັດ: " + (error?.message ?? ""));
+    return null;
+  }
+  const obj = fromRow(inserted);
+  if (!store.get().some((n) => n.id === obj.id)) store.update((l) => [obj, ...l]);
+  return obj;
+}
+
+/** Saves only editable columns; rolls back on failure. */
+export async function updateNews(id: number, patch: NewsInput): Promise<boolean> {
+  if (!assertPermission("edit", "news")) return false;
+  const row = toRow(patch);
+  if (!store.get().some((n) => n.id === id)) return false;
+  if (Object.keys(row).length === 0) return true;
+  return runOptimistic(
+    store,
+    (l) => l.map((n) => (n.id === id ? { ...n, ...(row as Partial<NewsItem>) } : n)),
+    () => supabase.from("news").update(row).eq("id", id),
+    "ອັບເດດບໍ່ສຳເລັດ",
   );
 }
 
-export interface NewsInput {
-  title: string;
-  summary: string;
-  content: string;
-  category: string;
-  author: string;
-  date: string;
-  tags: string[];
-  pinned: boolean;
-  featured: boolean;
-  urgent: boolean;
-  published: boolean;
-  image: string | null;
+/** Deletes the post; comments and media rows go with it (DB cascade/trigger), files are purged here. */
+export async function deleteNews(id: number): Promise<boolean> {
+  if (!assertPermission("delete", "news")) return false;
+  const ok = await runOptimistic(
+    store,
+    (l) => l.filter((n) => n.id !== id),
+    () => supabase.from("news").delete().eq("id", id),
+    "ລຶບບໍ່ສຳເລັດ",
+  );
+  if (ok) await purgeOwnerMedia("news", id);
+  return ok;
 }
 
-function toRow(n: NewsInput) {
-  const row: Record<string, unknown> = {
-    title: n.title.trim(),
-    summary: n.summary.trim(),
-    content: n.content.trim(),
-    category: n.category,
-    author: n.author.trim() || null,
-    date: n.date,
-    tags: n.tags,
-    pinned: n.pinned,
-    featured: n.featured,
-    urgent: n.urgent,
-    image: n.image,
-  };
-  if (supportsDrafts) row.published = n.published;
-  return row;
-}
-
-export function addNews(n: NewsInput): Promise<Result<NewsItem>> {
-  return store.insert({ ...toRow(n), views: 0, comments: 0 });
-}
-
-export function updateNews(id: number, n: NewsInput): Promise<Result<NewsItem>> {
-  return store.update(id, toRow(n));
-}
-
-export function deleteNews(id: number): Promise<Result<null>> {
-  return store.remove(id);
-}
-
+// Counted once per browser session per post; atomic on the server.
 const viewed = new Set<number>();
-/**
- * Count a view once per page-load. Uses the `increment_news_views` RPC
- * (atomic, works for guests). Silently does nothing if the RPC is missing.
- */
-export async function recordNewsView(id: number): Promise<void> {
+export async function incrementNewsViews(id: number): Promise<void> {
   if (viewed.has(id)) return;
   viewed.add(id);
-  const client = typedClient as unknown as SupabaseClient;
-  const { error } = await client.rpc("increment_news_views", { news_id: id });
-  if (error && error.code !== "PGRST202" && error.code !== "42883") {
-    console.warn("increment_news_views failed", error.message);
+  const { data, error } = await supabase.rpc("increment_news_views", { _news_id: id });
+  if (error) {
+    console.error("incrementNewsViews", error);
+    return;
   }
+  if (typeof data === "number")
+    store.update((l) => l.map((n) => (n.id === id ? { ...n, views: data } : n)));
+}
+
+export function useNews(): NewsItem[] {
+  return store.use();
 }

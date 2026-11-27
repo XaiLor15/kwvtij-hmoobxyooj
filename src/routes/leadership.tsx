@@ -1,486 +1,389 @@
-import { useEffect, useMemo, useState } from "react";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { Crown, Download, Search, UserPlus } from "lucide-react";
-import { toast } from "sonner";
+import { useMemo, useState } from "react";
+import { BackToHomeButton } from "@/components/enterprise/back-to-home-button";
+import { ConfirmDialog } from "@/components/enterprise/confirm-dialog";
+import { AddLeaderModal } from "@/components/leadership/add-leader-modal";
+import { DetailPanel } from "@/components/leadership/detail-panel";
+import { EditLeaderModal } from "@/components/leadership/edit-leader-modal";
+import { LeaderHeroCard } from "@/components/leadership/leader-hero-card";
+import { LeaderRankRow } from "@/components/leadership/leader-rank-row";
 import {
-  ConfirmDialog,
-  EmptyState,
-  ErrorState,
-  Field,
-  FieldGrid,
-  FormDialog,
-  LoadingState,
-  NativeSelect,
-  PageContainer,
-  PageHeader,
-  SectionCard,
-  Segmented,
-  StatusBadge,
-} from "@/components/enterprise";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { CreatableCombobox } from "@/components/creatable-combobox";
-import { SearchableMemberSelect } from "@/components/searchable-member-select";
-import { PhotoField } from "@/components/roster/photo-field";
-import { RosterCard } from "@/components/roster/roster-card";
+  LEADER_SECTION_META,
+  Leader,
+  NewLeader,
+  PALETTE,
+  computeLeadershipStats,
+  deriveInitials,
+  rankLeader,
+} from "@/components/leadership/shared";
+import { StatCard } from "@/components/leadership/stat-card";
+import { downloadCsv } from "@/lib/csv";
 import {
-  LEADER_POSITIONS,
-  LEADER_STATUS_LABEL,
-  addLeader,
-  deleteLeader,
-  moveLeader,
-  setLeaderActive,
-  updateLeader,
-  useLeadersState,
-  type LeaderInput,
+  addLeader as addLeaderStore,
+  deleteLeader as deleteLeaderStore,
+  updateLeader as updateLeaderStore,
+  useLeaders,
 } from "@/lib/leadership-store";
-import { getMembers } from "@/lib/members-data";
-import { usePermissions } from "@/lib/auth-context";
-import { downloadCSV } from "@/lib/download";
-import { matchesSearchTokens } from "@/lib/utils";
-import { optionalNumber } from "@/lib/search-params";
-import type { Leader, LeaderStatus } from "@/lib/domain/types";
+import { usePermissions } from "@/lib/permissions";
+import { stringList, textOf } from "@/lib/utils";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { Calendar, Megaphone, Printer, Search, Upload, UserPlus, Users } from "lucide-react";
+import { toast } from "sonner";
 
 export const Route = createFileRoute("/leadership")({
-  validateSearch: (s: Record<string, unknown>): { add?: number } => ({
-    add: optionalNumber(s.add),
-  }),
   head: () => ({
     meta: [
       { title: "ຄະນະນຳ — ລະບົບຄຸ້ມຄອງຕະກູນ" },
-      { name: "description", content: "ຄະນະນຳ ແລະ ຜູ້ບໍລິຫານຕະກູນ" },
+      { name: "description", content: "ຄະນະນຳ — ລະບົບຄຸ້ມຄອງຂໍ້ມູນຕະກູນ" },
+      { property: "og:title", content: "ຄະນະນຳ — ລະບົບຄຸ້ມຄອງຕະກູນ" },
+      { property: "og:description", content: "ຄະນະນຳ — ລະບົບຄຸ້ມຄອງຂໍ້ມູນຕະກູນ" },
     ],
   }),
   component: LeadershipPage,
 });
 
-type StatusFilter = "all" | LeaderStatus;
-
 function LeadershipPage() {
-  const { items: leaders, loading, error, refresh } = useLeadersState();
+  const navigate = useNavigate();
   const perms = usePermissions();
-  const params = Route.useSearch();
-  const navigate = useNavigate({ from: "/leadership" });
-
+  const canCreateLeader = perms.canCreate("leadership");
+  const canEditLeader = perms.canEdit("leadership");
+  const canDeleteLeader = perms.canDelete("leadership");
+  const viewMember = (id?: number) => {
+    if (id) navigate({ to: "/members", search: { member: id } });
+  };
   const [search, setSearch] = useState("");
-  const [status, setStatus] = useState<StatusFilter>("all");
-  const [showHidden, setShowHidden] = useState(false);
-  const [dialog, setDialog] = useState<{ open: boolean; leader: Leader | null; memberId?: number }>(
-    {
-      open: false,
-      leader: null,
-    },
-  );
-  const [deleting, setDeleting] = useState<Leader | null>(null);
+  const [filterStatus, setFilterStatus] = useState<string>("all");
+  const [activeTab, setActiveTab] = useState<"grid">("grid");
+  const [selectedLeader, setSelectedLeader] = useState<Leader | null>(null);
 
-  const canEdit = perms.canEdit("leadership");
-
-  useEffect(() => {
-    if (params.add != null && perms.canCreate("leadership")) {
-      setDialog({ open: true, leader: null, memberId: params.add });
-      navigate({ search: {}, replace: true });
-    }
-  }, [params.add, perms, navigate]);
-
-  const visible = useMemo(
+  // Single source of truth: the leadership table in the database (realtime).
+  const rows = useLeaders();
+  const leaders = useMemo<Leader[]>(
     () =>
-      leaders.filter(
-        (l) =>
-          (showHidden || l.active) &&
-          (status === "all" || l.status === status) &&
-          matchesSearchTokens(search, l.name, l.position, l.department, l.branch),
+      rows.map(
+        (r) =>
+          ({
+            ...(r as unknown as Leader),
+            id: r.id,
+            name: r.name,
+            position: r.position,
+            memberId: r.memberId,
+            branch: r.branch,
+            active: r.active,
+            lineage: textOf(r.lineage) || r.branch || "",
+            image: r.photo ?? textOf(r.image),
+            status: (textOf(r.status) || "active") as Leader["status"],
+            department: r.department ?? "",
+            bio: r.bio ?? "",
+            achievements: stringList(r.achievements),
+            initials: textOf(r.initials) || deriveInitials(r.name || ""),
+            color: textOf(r.color) || PALETTE[Number(r.id) % PALETTE.length],
+          }) as Leader,
       ),
-    [leaders, showHidden, status, search],
+    [rows],
   );
-  const counts = (s: LeaderStatus) => leaders.filter((l) => l.active && l.status === s).length;
 
-  const exportCsv = () =>
-    downloadCSV(
-      "leadership",
-      visible.map((l) => ({
-        ລຳດັບ: l.displayOrder,
-        ຊື່: l.name,
-        ຕຳແໜ່ງ: l.position,
-        ພາກສ່ວນ: l.department,
-        ສະຖານະ: LEADER_STATUS_LABEL[l.status],
-        ເລີ່ມ: l.startYear ?? "",
-        ສິ້ນສຸດ: l.endYear ?? "",
-        ...(perms.isAuthenticated ? { ເບີໂທ: l.phone } : {}),
-      })),
-    ) || toast.error("ບໍ່ມີຂໍ້ມູນໃຫ້ສົ່ງອອກ");
+  const [showAdd, setShowAdd] = useState(false);
+  const [editing, setEditing] = useState<Leader | null>(null);
+  const [showInactive, setShowInactive] = useState(false);
+
+  const addLeader = (l: NewLeader) => addLeaderStore(l as Parameters<typeof addLeaderStore>[0]);
+  const [deletingLeader, setDeletingLeader] = useState<Leader | null>(null);
+  const requestRemoveLeader = (l: Leader) => setDeletingLeader(l);
+  const confirmRemoveLeader = async () => {
+    const l = deletingLeader;
+    if (!l) return;
+    setSelectedLeader(null);
+    setDeletingLeader(null);
+    const ok = await deleteLeaderStore(l.id);
+    if (ok) toast.success("ລຶບຄະນະນຳສຳເລັດ");
+  };
+
+  const exportLeaders = () => {
+    const rows = filtered.map((l) => ({
+      ຊື່: l.name,
+      ຕຳແໜ່ງ: l.position,
+      ພາກສ່ວນ: l.department,
+      ກຸ່ມ: l.branch,
+      ສະຖານະ: l.active === false ? "ບໍ່ເຄື່ອນໄຫວ" : "ເຄື່ອນໄຫວ",
+      ...(perms.isAuthenticated ? { ເບີໂທ: l.phone ?? "" } : {}),
+    }));
+    if (!downloadCsv("leadership.csv", rows)) toast.error("ບໍ່ມີຂໍ້ມູນໃຫ້ export");
+  };
+
+  const filtered = leaders.filter((l) => {
+    const q = search.trim().toLowerCase();
+    const matchSearch =
+      !q ||
+      (l.name || "").toLowerCase().includes(q) ||
+      (l.position || "").toLowerCase().includes(q) ||
+      (l.department || "").toLowerCase().includes(q);
+    const matchStatus = filterStatus === "all" || l.status === filterStatus;
+    const matchActive = showInactive || l.active !== false;
+    return matchSearch && matchStatus && matchActive;
+  });
+
+  const tabs = [{ key: "grid", label: "ລາຍການ", Icon: Users }] as const;
+
+  const quickActions = [
+    { Icon: UserPlus, label: "ເພີ່ມຜູ້ນຳ" },
+    { Icon: Megaphone, label: "ສ້າງປະກາດ" },
+    { Icon: Calendar, label: "ຈັດກອງປະຊຸມ" },
+    { Icon: Printer, label: "ພິມລາຍງານ" },
+    { Icon: Upload, label: "Export ລາຍຊື່" },
+  ];
 
   return (
-    <PageContainer className="space-y-5">
-      <PageHeader
-        title="ຄະນະນຳ"
-        description="ຄະນະບໍລິຫານ ແລະ ທີ່ປຶກສາຕະກູນ — ລຳດັບນີ້ໃຊ້ສະແດງໃນໜ້າຫຼັກ"
-        actions={
-          <>
-            <Button variant="outline" size="sm" onClick={exportCsv}>
-              <Download className="h-4 w-4" /> CSV
-            </Button>
-            {perms.canCreate("leadership") && (
-              <Button size="sm" onClick={() => setDialog({ open: true, leader: null })}>
-                <UserPlus className="h-4 w-4" /> ເພີ່ມຄະນະນຳ
-              </Button>
-            )}
-          </>
-        }
-      />
+    <>
+      <style>{`
+        @keyframes slideIn { from { transform: translateX(100%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+      `}</style>
 
-      <SectionCard bodyClassName="p-3">
-        <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
-          <div className="relative min-w-0 flex-1">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-              aria-hidden
-            />
-            <Input
+      <div className="mx-auto w-full max-w-7xl space-y-6 p-4 md:p-6 lg:p-8">
+        {/* Back button */}
+        <BackToHomeButton />
+
+        {/* Page Header */}
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h1 className="text-2xl md:text-3xl font-bold tracking-tight text-foreground">
+              ຄະນະນຳ
+            </h1>
+            <p className="text-sm text-muted-foreground mt-1">ຂໍ້ມູນຄະນະນຳ ແລະ ຜູ້ບໍລິຫານຕະກູນ</p>
+          </div>
+          <div className="flex gap-2 flex-wrap">
+            {canCreateLeader && (
+              <button
+                onClick={() => setShowAdd(true)}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-semibold shadow-sm hover:bg-primary/90 transition-colors"
+              >
+                <UserPlus className="w-4 h-4" /> ເພີ່ມຄະນະນຳ
+              </button>
+            )}
+            {canCreateLeader && (
+              <button
+                onClick={exportLeaders}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-lg border border-border bg-background text-foreground text-sm font-semibold hover:bg-muted transition-colors"
+              >
+                <Upload className="w-4 h-4" /> Export
+              </button>
+            )}
+            <button
+              onClick={() => window.print()}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-lg border border-border bg-background text-foreground text-sm font-semibold hover:bg-muted transition-colors print:hidden"
+            >
+              <Printer className="w-4 h-4" /> ພິມ
+            </button>
+          </div>
+        </div>
+
+        {/* Stats */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          {computeLeadershipStats(leaders).map((s) => (
+            <StatCard key={s.label} {...s} />
+          ))}
+        </div>
+
+        {/* Search & Filter */}
+        <div className="rounded-xl border bg-card shadow-sm p-4 flex flex-wrap gap-3 items-center">
+          <div className="flex-1 min-w-[200px] relative">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none" />
+            <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="ຄົ້ນຫາຊື່, ຕຳແໜ່ງ, ພາກສ່ວນ..."
-              aria-label="ຄົ້ນຫາ"
-              className="pl-9"
+              className="w-full pl-9 pr-3 py-2 rounded-lg border border-border bg-background text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/30"
             />
           </div>
-          <Segmented<StatusFilter>
-            ariaLabel="ສະຖານະ"
-            value={status}
-            onChange={setStatus}
-            options={[
-              { value: "all", label: "ທັງໝົດ" },
-              { value: "active", label: LEADER_STATUS_LABEL.active, count: counts("active") },
-              { value: "advisor", label: LEADER_STATUS_LABEL.advisor, count: counts("advisor") },
-              { value: "former", label: LEADER_STATUS_LABEL.former, count: counts("former") },
-            ]}
-          />
-          {canEdit && (
-            <Button
-              variant={showHidden ? "secondary" : "ghost"}
-              size="sm"
-              className="self-start lg:self-auto"
-              onClick={() => setShowHidden((v) => !v)}
-            >
-              {showHidden ? "ເຊື່ອງລາຍການທີ່ປິດ" : "ສະແດງລາຍການທີ່ປິດ"}
-            </Button>
-          )}
+          <div className="flex gap-1.5 flex-wrap">
+            {(["all", "active", "advisor", "former"] as const).map((s) => (
+              <button
+                key={s}
+                onClick={() => setFilterStatus(s)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors border ${
+                  filterStatus === s
+                    ? "bg-primary text-primary-foreground border-primary"
+                    : "bg-background text-muted-foreground border-border hover:bg-muted"
+                }`}
+              >
+                {s === "all"
+                  ? "ທັງໝົດ"
+                  : s === "active"
+                    ? "ດຳລົງຕຳແໜ່ງ"
+                    : s === "advisor"
+                      ? "ທີ່ປຶກສາ"
+                      : "ອະດີດ"}
+              </button>
+            ))}
+            {canEditLeader && (
+              <button
+                onClick={() => setShowInactive((v) => !v)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors border ${
+                  showInactive
+                    ? "bg-primary text-primary-foreground border-primary"
+                    : "bg-background text-muted-foreground border-border hover:bg-muted"
+                }`}
+              >
+                ລວມທີ່ເຊື່ອງໄວ້
+              </button>
+            )}
+          </div>
         </div>
-      </SectionCard>
 
-      {error ? (
-        <ErrorState description={error} onRetry={() => void refresh()} />
-      ) : loading && !leaders.length ? (
-        <LoadingState variant="cards" rows={6} />
-      ) : visible.length === 0 ? (
-        <EmptyState
-          icon={<Crown className="h-6 w-6" />}
-          title={leaders.length ? "ບໍ່ພົບຕາມເງື່ອນໄຂ" : "ຍັງບໍ່ມີຂໍ້ມູນຄະນະນຳ"}
+        {/* Tabs */}
+        <div className="flex gap-1 bg-muted p-1 rounded-xl w-fit">
+          {tabs.map(({ key, label, Icon }) => (
+            <button
+              key={key}
+              onClick={() => setActiveTab(key as typeof activeTab)}
+              className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
+                activeTab === key
+                  ? "bg-background text-primary shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <Icon className="w-4 h-4" /> {label}
+            </button>
+          ))}
+        </div>
+
+        {/* Tab: Grid — ranked by leadership priority (position hierarchy, then advisors, then former) */}
+        {activeTab === "grid" && (
+          <div className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              ພົບ <strong className="text-foreground">{filtered.length}</strong> ລາຍການ
+            </p>
+            {filtered.length === 0 ? (
+              <div className="rounded-xl border bg-card shadow-sm p-16 text-center text-muted-foreground">
+                <Search className="w-10 h-10 mx-auto mb-3 opacity-40" />
+                <p>ບໍ່ພົບຜົນການຄົ້ນຫາ</p>
+              </div>
+            ) : (
+              (() => {
+                const ranked = [...filtered].sort((a, b) => rankLeader(a) - rankLeader(b));
+                const [hero, ...rest] = ranked;
+                return (
+                  <div className="space-y-6">
+                    <LeaderHeroCard
+                      leader={hero}
+                      onClick={() => setSelectedLeader(hero)}
+                      onViewMember={viewMember}
+                    />
+                    <div className="space-y-3">
+                      {rest.map((leader, idx) => {
+                        const prevStatus = idx === 0 ? hero.status : rest[idx - 1].status;
+                        const showDivider = leader.status !== prevStatus;
+                        const meta = LEADER_SECTION_META[leader.status];
+                        return (
+                          <div key={leader.id}>
+                            {showDivider && (
+                              <div className="flex items-center gap-2 text-xs font-bold text-muted-foreground uppercase tracking-wider mb-3 mt-2">
+                                <meta.Icon className="w-3.5 h-3.5 text-primary" /> {meta.label}
+                              </div>
+                            )}
+                            <LeaderRankRow
+                              leader={leader}
+                              rank={idx + 2}
+                              onClick={() => setSelectedLeader(leader)}
+                              onViewMember={viewMember}
+                              onEdit={canEditLeader ? (l) => setEditing(l) : undefined}
+                              onDelete={canDeleteLeader ? (l) => requestRemoveLeader(l) : undefined}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()
+            )}
+          </div>
+        )}
+
+        {/* Quick Actions — hidden for visitors (view-only role) */}
+        {perms.canShowQuickActions() && (
+          <div className="quick-actions rounded-xl border bg-card shadow-sm p-5">
+            <h2 className="text-sm font-bold text-foreground mb-4">ການດຳເນີນການດ່ວນ</h2>
+            <div className="flex gap-2 flex-wrap">
+              {quickActions
+                .filter(({ label }) => {
+                  if (label === "ເພີ່ມຜູ້ນຳ") return canCreateLeader;
+                  if (label === "Export ລາຍຊື່") return true;
+                  if (label === "ສ້າງປະກາດ") return perms.canCreate("news");
+                  if (label === "ຈັດກອງປະຊຸມ") return perms.canCreate("activities");
+                  return false;
+                })
+                .map(({ Icon, label }) => (
+                  <button
+                    key={label}
+                    onClick={() => {
+                      if (label === "ເພີ່ມຜູ້ນຳ") setShowAdd(true);
+                      else if (label === "Export ລາຍຊື່") exportLeaders();
+                      else if (label === "ສ້າງປະກາດ")
+                        navigate({ to: "/news", search: { action: "add" } } as never);
+                      else if (label === "ຈັດກອງປະຊຸມ")
+                        navigate({ to: "/activities", search: { action: "add" } } as never);
+                    }}
+                    className="flex items-center gap-2 px-3 py-2 rounded-lg border border-border bg-background text-muted-foreground text-xs font-semibold hover:bg-primary hover:text-primary-foreground hover:border-primary transition-all"
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    {label}
+                  </button>
+                ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Detail Panel */}
+      {selectedLeader && (
+        <DetailPanel
+          leader={selectedLeader}
+          onClose={() => setSelectedLeader(null)}
+          onViewMember={viewMember}
+          onEdit={
+            canEditLeader
+              ? () => {
+                  setEditing(selectedLeader);
+                  setSelectedLeader(null);
+                }
+              : undefined
+          }
         />
-      ) : (
-        <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {visible.map((l) => {
-            const idx = leaders.findIndex((x) => x.id === l.id);
-            return (
-              <li key={l.id}>
-                <RosterCard
-                  name={l.name}
-                  photo={l.photo}
-                  id={l.id}
-                  memberId={l.memberId}
-                  title={l.position || "—"}
-                  subtitle={[l.department, l.branch].filter(Boolean).join(" · ")}
-                  active={l.active}
-                  muted={l.status === "former"}
-                  badges={
-                    <>
-                      <StatusBadge
-                        tone={
-                          l.status === "active"
-                            ? "success"
-                            : l.status === "advisor"
-                              ? "warning"
-                              : "neutral"
-                        }
-                        dot
-                      >
-                        {LEADER_STATUS_LABEL[l.status]}
-                      </StatusBadge>
-                      {(l.startYear || l.endYear) && (
-                        <StatusBadge tone="neutral">
-                          {l.startYear ?? "?"}–{l.endYear ?? "ປັດຈຸບັນ"}
-                        </StatusBadge>
-                      )}
-                      {!l.active && <StatusBadge tone="neutral">ເຊື່ອງ</StatusBadge>}
-                    </>
-                  }
-                  body={
-                    (l.bio || l.achievements.length > 0) && (
-                      <>
-                        {l.bio && <p className="line-clamp-3">{l.bio}</p>}
-                        {l.achievements.length > 0 && (
-                          <ul className="mt-2 list-disc space-y-0.5 pl-4 text-xs">
-                            {l.achievements.slice(0, 3).map((a) => (
-                              <li key={a}>{a}</li>
-                            ))}
-                          </ul>
-                        )}
-                      </>
-                    )
-                  }
-                  actions={{
-                    onEdit: canEdit ? () => setDialog({ open: true, leader: l }) : undefined,
-                    onMove: canEdit ? (d) => void moveLeader(l.id, d) : undefined,
-                    onToggleActive: canEdit
-                      ? () => void setLeaderActive(l.id, !l.active)
-                      : undefined,
-                    onDelete: perms.canDelete("leadership") ? () => setDeleting(l) : undefined,
-                    isFirst: idx === 0,
-                    isLast: idx === leaders.length - 1,
-                  }}
-                />
-              </li>
-            );
-          })}
-        </ul>
       )}
 
-      <LeaderDialog
-        open={dialog.open}
-        leader={dialog.leader}
-        presetMemberId={dialog.memberId}
-        existing={leaders}
-        onOpenChange={(open) => setDialog((d) => ({ ...d, open }))}
-      />
+      {/* Add Modal — guarded */}
+      {showAdd && canCreateLeader && (
+        <AddLeaderModal onClose={() => setShowAdd(false)} onAdd={addLeader} />
+      )}
 
+      {/* Edit Modal */}
+      {editing && (
+        <EditLeaderModal
+          leader={editing}
+          onClose={() => setEditing(null)}
+          onSave={async (patch) => {
+            const id = editing.id;
+            setEditing(null);
+            const ok = await updateLeaderStore(id, patch);
+            if (ok) toast.success("ບັນທຶກການແກ້ໄຂສຳເລັດ");
+          }}
+        />
+      )}
+
+      {/* Delete confirmation */}
       <ConfirmDialog
-        open={!!deleting}
-        onOpenChange={(v) => !v && setDeleting(null)}
-        title="ລຶບຈາກຄະນະນຳ"
+        open={!!deletingLeader}
+        onOpenChange={(v) => {
+          if (!v) setDeletingLeader(null);
+        }}
+        title="ຢືນຢັນລຶບຄະນະນຳ"
         description={
-          deleting
-            ? `ລຶບ "${deleting.name}" ອອກຈາກລາຍຊື່ຄະນະນຳ? (ຂໍ້ມູນສະມາຊິກບໍ່ຖືກລຶບ. ຖ້າຢາກເກັບປະຫວັດ ໃຫ້ປ່ຽນສະຖານະເປັນ «ອະດີດ» ແທນ)`
-            : ""
+          deletingLeader ? `ຕ້ອງການລຶບ "${deletingLeader.name}" ອອກຈາກລາຍຊື່ຄະນະນຳແທ້ບໍ?` : ""
         }
         confirmLabel="ລຶບ"
         destructive
-        onConfirm={async () => {
-          const l = deleting;
-          setDeleting(null);
-          if (l && (await deleteLeader(l.id)).ok) toast.success("ລຶບແລ້ວ");
-        }}
+        onConfirm={confirmRemoveLeader}
       />
-    </PageContainer>
-  );
-}
-
-function blank(memberId?: number): LeaderInput {
-  const m = memberId != null ? getMembers().find((x) => x.id === memberId) : undefined;
-  return {
-    memberId: m?.id,
-    name: m?.name ?? "",
-    position: m?.position ?? "",
-    department: "",
-    branch: m?.branch ?? "",
-    phone: m?.phone ?? "",
-    bio: "",
-    photo: m?.photo ?? null,
-    status: "active",
-    startYear: new Date().getFullYear(),
-    achievements: [],
-  };
-}
-
-function LeaderDialog({
-  open,
-  leader,
-  presetMemberId,
-  existing,
-  onOpenChange,
-}: {
-  open: boolean;
-  leader: Leader | null;
-  presetMemberId?: number;
-  existing: Leader[];
-  onOpenChange: (v: boolean) => void;
-}) {
-  const [form, setForm] = useState<LeaderInput>(() => blank());
-  const [achievements, setAchievements] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
-
-  useEffect(() => {
-    if (!open) return;
-    setForm(leader ? { ...leader } : blank(presetMemberId));
-    setAchievements(leader?.achievements.join("\n") ?? "");
-    setError(null);
-  }, [open, leader, presetMemberId]);
-
-  const set = <K extends keyof LeaderInput>(k: K, v: LeaderInput[K]) =>
-    setForm((f) => ({ ...f, [k]: v }));
-  const linked = new Set(
-    existing.filter((l) => l.id !== leader?.id && l.memberId != null).map((l) => l.memberId!),
-  );
-
-  async function submit() {
-    if (!form.name.trim()) return setError("ກະລຸນາເລືອກສະມາຊິກ ຫຼື ປ້ອນຊື່");
-    if (!form.position.trim()) return setError("ກະລຸນາປ້ອນຕຳແໜ່ງ");
-    if (form.memberId != null && linked.has(form.memberId)) return setError("ສະມາຊິກນີ້ຢູ່ໃນຄະນະນຳແລ້ວ");
-    if (form.startYear && form.endYear && form.endYear < form.startYear)
-      return setError("ປີສິ້ນສຸດຕ້ອງບໍ່ກ່ອນປີເລີ່ມ");
-    const input = {
-      ...form,
-      achievements: achievements
-        .split(/\n|,/)
-        .map((a) => a.trim())
-        .filter(Boolean),
-    };
-    setPending(true);
-    const res = leader ? await updateLeader(leader.id, input) : await addLeader(input);
-    setPending(false);
-    if (!res.ok) return setError(res.error);
-    toast.success(leader ? "ບັນທຶກແລ້ວ" : "ເພີ່ມຄະນະນຳແລ້ວ");
-    onOpenChange(false);
-  }
-
-  return (
-    <FormDialog
-      open={open}
-      onOpenChange={onOpenChange}
-      title={leader ? "ແກ້ໄຂຄະນະນຳ" : "ເພີ່ມຄະນະນຳ"}
-      icon={<Crown className="h-4 w-4" />}
-      onSubmit={submit}
-      pending={pending}
-      error={error}
-      size="lg"
-    >
-      <PhotoField name={form.name} value={form.photo} onChange={(v) => set("photo", v)} />
-      <FieldGrid>
-        <Field label="ສະມາຊິກ" hint="ເຊື່ອມກັບຂໍ້ມູນສະມາຊິກ (ແນະນຳ)" className="sm:col-span-2">
-          {(id) => (
-            <SearchableMemberSelect
-              id={id}
-              value={form.memberId ?? null}
-              disabledIds={linked}
-              disabledReason="ຢູ່ໃນຄະນະນຳແລ້ວ"
-              allowNone
-              onChange={(mid) => {
-                const m = mid != null ? getMembers().find((x) => x.id === mid) : undefined;
-                setForm((f) => ({
-                  ...f,
-                  memberId: m?.id,
-                  name: m?.name ?? f.name,
-                  branch: m?.branch ?? f.branch,
-                  phone: f.phone || m?.phone || "",
-                  photo: f.photo ?? m?.photo ?? null,
-                }));
-              }}
-            />
-          )}
-        </Field>
-        <Field label="ຊື່" required>
-          {(id) => (
-            <Input id={id} value={form.name} onChange={(e) => set("name", e.target.value)} />
-          )}
-        </Field>
-        <Field label="ຕຳແໜ່ງ" required>
-          {(id) => (
-            <CreatableCombobox
-              id={id}
-              className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-base shadow-sm md:text-sm"
-              value={form.position}
-              onChange={(v) => set("position", v)}
-              options={LEADER_POSITIONS}
-              placeholder="ເລືອກ ຫຼື ພິມ..."
-            />
-          )}
-        </Field>
-        <Field label="ພາກສ່ວນ">
-          {(id) => (
-            <Input
-              id={id}
-              value={form.department}
-              onChange={(e) => set("department", e.target.value)}
-            />
-          )}
-        </Field>
-        <Field label="ສະຖານະ">
-          {(id) => (
-            <NativeSelect
-              id={id}
-              value={form.status}
-              onChange={(e) => set("status", e.target.value as LeaderStatus)}
-            >
-              {(Object.keys(LEADER_STATUS_LABEL) as LeaderStatus[]).map((s) => (
-                <option key={s} value={s}>
-                  {LEADER_STATUS_LABEL[s]}
-                </option>
-              ))}
-            </NativeSelect>
-          )}
-        </Field>
-        <Field label="ປີເລີ່ມ">
-          {(id) => (
-            <Input
-              id={id}
-              type="number"
-              min={1900}
-              max={2100}
-              value={form.startYear ?? ""}
-              onChange={(e) =>
-                set("startYear", e.target.value ? Number(e.target.value) : undefined)
-              }
-            />
-          )}
-        </Field>
-        <Field label="ປີສິ້ນສຸດ">
-          {(id) => (
-            <Input
-              id={id}
-              type="number"
-              min={1900}
-              max={2100}
-              value={form.endYear ?? ""}
-              onChange={(e) => set("endYear", e.target.value ? Number(e.target.value) : undefined)}
-            />
-          )}
-        </Field>
-        <Field label="ເບີໂທ" hint="ເຫັນສະເພາະສະມາຊິກທີ່ເຂົ້າລະບົບ">
-          {(id) => (
-            <Input
-              id={id}
-              type="tel"
-              value={form.phone}
-              onChange={(e) => set("phone", e.target.value)}
-            />
-          )}
-        </Field>
-        <Field label="ກຸ່ມ">
-          {(id) => (
-            <Input id={id} value={form.branch} onChange={(e) => set("branch", e.target.value)} />
-          )}
-        </Field>
-        <Field label="ປະຫວັດຫຍໍ້" className="sm:col-span-2">
-          {(id) => (
-            <Textarea
-              id={id}
-              rows={3}
-              value={form.bio}
-              onChange={(e) => set("bio", e.target.value)}
-            />
-          )}
-        </Field>
-        <Field label="ຜົນງານ" hint="ແຖວລະ 1 ລາຍການ" className="sm:col-span-2">
-          {(id) => (
-            <Textarea
-              id={id}
-              rows={3}
-              value={achievements}
-              onChange={(e) => setAchievements(e.target.value)}
-            />
-          )}
-        </Field>
-      </FieldGrid>
-    </FormDialog>
+    </>
   );
 }
