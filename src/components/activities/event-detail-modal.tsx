@@ -168,14 +168,14 @@ export function EventDetailModal({
             <DonationsTab
               donations={donations}
               total={totals.income}
-              onOpenFinance={() => onOpenFinance?.(eventId, "income")}
+              onOpenFinance={onOpenFinance ? () => onOpenFinance(eventId, "income") : undefined}
             />
           )}
           {detailTab === "expenses" && (
             <ExpensesTab
               expenses={expenses}
               spent={spent}
-              onOpenFinance={() => onOpenFinance?.(eventId, "expense")}
+              onOpenFinance={onOpenFinance ? () => onOpenFinance(eventId, "expense") : undefined}
             />
           )}
           {detailTab === "gallery" && <GalleryTab eventId={eventId} gallery={gallery} />}

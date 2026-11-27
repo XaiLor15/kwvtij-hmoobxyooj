@@ -6,7 +6,8 @@
 //                   rows on the base tables, the view exposes public columns)
 //
 // Sensitive columns (phone, address, birthdate, private notes, JSONB extras)
-// and all finance rows are only ever loaded for members and admins.
+// are only ever loaded for members and admins. (Finance rows are public to read
+// since 20261127120000_public_finance_read.sql; see treasury-store.ts.)
 import { canReadPrivate, getCurrentRole, type Role } from "@/lib/auth-state";
 
 export const MEMBERS_PUBLIC_COLUMNS =

@@ -1,8 +1,15 @@
 import { useEffect, useState } from "react";
+import { PortalHeading } from "@/components/portal/portal-section";
 import { EventCard } from "@/components/activities/event-card";
 import { EventDetailModal } from "@/components/activities/event-detail-modal";
 import { EventRow } from "@/components/activities/event-row";
-import { CATEGORIES, EVENT_CATEGORIES, EventStats } from "@/components/activities/shared";
+import { EVENT_CATEGORIES, type EventCollection, EventStats } from "@/components/activities/shared";
+import { CategoryIcon } from "@/components/activities/category-icon";
+import { DateBlock } from "@/components/activities/date-block";
+import { formatLaoDate, laoMonthYear, relativeDay } from "@/lib/dates";
+import { activityParticipantStats } from "@/lib/fund-finance";
+import { useFundMembers } from "@/lib/fund-members-store";
+import { useMembers } from "@/lib/members-data";
 import { SearchableMemberSelect } from "@/components/searchable-member-select";
 import {
   AlertDialog,
@@ -19,15 +26,18 @@ import { addEvent, deleteEvent, useEvents } from "@/lib/events-store";
 import { getMemberById } from "@/lib/members-data";
 import { useAllParticipants } from "@/lib/participants-store";
 import { usePermissions } from "@/lib/permissions";
-import { useTransactions } from "@/lib/treasury-store";
+import { useFinanceReadState, useTransactions } from "@/lib/treasury-store";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import {
-  Banknote,
+  ArrowRight,
+  CalendarCheck,
+  CalendarClock,
   CalendarDays,
   CheckCircle2,
-  Hourglass,
+  Clock,
   LayoutGrid,
   List,
+  MapPin,
   Plus,
   Search,
   Users,
@@ -59,7 +69,8 @@ function ActivitiesPage() {
   const events = useEvents();
   const allTxns = useTransactions();
   const allParticipants = useAllParticipants();
-  const [filter, setFilter] = useState("ທັງໝົດ");
+  const [statusFilter, setStatusFilter] = useState<"all" | "upcoming" | "past">("all");
+  const [catFilter, setCatFilter] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [showAdd, setShowAdd] = useState(false);
@@ -160,35 +171,174 @@ function ActivitiesPage() {
     setShowAdd(false);
   }
 
+  const canSeeMoney = useFinanceReadState() === "ok";
+  const fundMembers = useFundMembers();
+  const memberList = useMembers();
+  // Fund collection per event — only computed for people who may see finance.
+  const collectionOf = (() => {
+    if (!canSeeMoney) return () => undefined;
+    const active = fundMembers.filter((f) => f.status === "active");
+    const byId = new Map(memberList.map((m) => [m.id, m]));
+    return (ev: (typeof events)[number]): EventCollection => {
+      const s = activityParticipantStats({
+        event: ev,
+        activeFundMembers: active,
+        membersById: byId,
+        transactions: allTxns,
+        ignoreJoinDate: true,
+      });
+      return {
+        collected: s.collected,
+        expected: s.expectedTotal,
+        paid: s.paid,
+        members: s.memberCount,
+      };
+    };
+  })();
+
   const q = search.trim().toLowerCase().replace(/\s+/g, " ");
-  const filtered = events.filter((e) => {
-    const status = getEventStatus(e);
-    const matchFilter =
-      filter === "ທັງໝົດ"
-        ? true
-        : filter === "ກຳລັງຈະຈັດ"
-          ? status === "upcoming"
-          : filter === "ຜ່ານມາ"
-            ? status === "past"
-            : e.category === filter;
-    if (!q) return matchFilter;
-    const hay = [e.title, e.location, e.organizer, e.category, status, e.description]
+  const withStatus = events.map((e) => ({ ev: e, status: getEventStatus(e) }));
+  const matchesSearch = (e: (typeof events)[number]) =>
+    !q ||
+    [e.title, e.location, e.organizer, e.category, e.description]
       .filter(Boolean)
       .join(" ")
-      .toLowerCase();
-    return matchFilter && hay.includes(q);
-  });
+      .toLowerCase()
+      .includes(q);
+  const filtered = withStatus.filter(
+    ({ ev, status }) =>
+      (statusFilter === "all" || status === statusFilter) &&
+      (!catFilter || ev.category === catFilter) &&
+      matchesSearch(ev),
+  );
+  // Upcoming soonest first, past most recent first.
+  const upcomingList = filtered
+    .filter((x) => x.status === "upcoming")
+    .map((x) => x.ev)
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  const pastList = filtered
+    .filter((x) => x.status === "past")
+    .map((x) => x.ev)
+    .sort((a, b) => String(b.date).localeCompare(String(a.date)));
 
   const totalAttendees = events.reduce((s, e) => s + statsByEvent(e.id).attendees, 0);
-  const upcoming = events.filter((e) => getEventStatus(e) === "upcoming").length;
-  const past = events.filter((e) => getEventStatus(e) === "past").length;
+  const upcoming = withStatus.filter((x) => x.status === "upcoming").length;
+  const past = withStatus.length - upcoming;
+  const nextEvent = withStatus
+    .filter((x) => x.status === "upcoming")
+    .map((x) => x.ev)
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)))[0];
+  const lastEvent = withStatus
+    .filter((x) => x.status === "past")
+    .map((x) => x.ev)
+    .sort((a, b) => String(b.date).localeCompare(String(a.date)))[0];
+
+  // Category chips: known categories plus any found in the data, with counts.
+  const categoryCounts = new Map<string, number>();
+  for (const c of EVENT_CATEGORIES) categoryCounts.set(c, 0);
+  for (const e of events)
+    if (e.category) categoryCounts.set(e.category, (categoryCounts.get(e.category) ?? 0) + 1);
 
   const summaryCards = [
-    { Icon: CalendarDays, label: "ກິດຈະກຳທັງໝົດ", value: events.length, sub: "ກິດຈະກຳ" },
-    { Icon: Hourglass, label: "ກຳລັງດຳເນີນ", value: upcoming, sub: "ກິດຈະກຳ" },
-    { Icon: Banknote, label: "ສິ້ນສຸດແລ້ວ", value: past, sub: "ກິດຈະກຳ" },
-    { Icon: Users, label: "ຜູ້ເຂົ້າຮ່ວມລວມ", value: totalAttendees, sub: "ທ່ານ" },
+    { Icon: CalendarDays, label: "ກິດຈະກຳທັງໝົດ", value: events.length, sub: "ລາຍການ" },
+    {
+      Icon: CalendarClock,
+      label: "ກຳລັງຈະມາ",
+      value: upcoming,
+      sub: nextEvent ? `ຕໍ່ໄປ: ${relativeDay(nextEvent.date)}` : "ຍັງບໍ່ມີ",
+    },
+    {
+      Icon: CalendarCheck,
+      label: "ຜ່ານມາແລ້ວ",
+      value: past,
+      sub: lastEvent ? `ລ່າສຸດ: ${relativeDay(lastEvent.date)}` : "—",
+    },
+    {
+      Icon: Users,
+      label: "ຜູ້ເຂົ້າຮ່ວມລວມ",
+      value: totalAttendees,
+      sub: events.length ? `ສະເລ່ຍ ${Math.round(totalAttendees / events.length)} ຄົນ/ງານ` : "—",
+    },
   ];
+
+  const renderEvents = (list: typeof events) =>
+    calView === "grid" ? (
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {list.map((ev) => (
+          <EventCard
+            key={ev.id}
+            ev={ev}
+            stats={statsByEvent(ev.id)}
+            collection={collectionOf(ev)}
+            onOpen={() => setSelectedId(ev.id)}
+            onDelete={canDeleteEvent ? () => setDeleteId(ev.id) : undefined}
+          />
+        ))}
+      </div>
+    ) : (
+      // Timeline: grouped by month
+      <div className="space-y-4">
+        {Array.from(
+          list.reduce((m, ev) => {
+            const k = laoMonthYear(ev.date);
+            m.set(k, [...(m.get(k) ?? []), ev]);
+            return m;
+          }, new Map<string, typeof events>()),
+        ).map(([month, items]) => (
+          <div key={month}>
+            <p className="mb-2 text-xs font-semibold text-muted-foreground">
+              {month} <span className="font-normal">· {items.length} ລາຍການ</span>
+            </p>
+            <div className="flex flex-col gap-2">
+              {items.map((ev) => (
+                <EventRow
+                  key={ev.id}
+                  ev={ev}
+                  stats={statsByEvent(ev.id)}
+                  collection={collectionOf(ev)}
+                  onOpen={() => setSelectedId(ev.id)}
+                  onDelete={canDeleteEvent ? () => setDeleteId(ev.id) : undefined}
+                />
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+
+  const Section = ({
+    title,
+    Icon,
+    list,
+    empty,
+  }: {
+    title: string;
+    Icon: typeof CalendarDays;
+    list: typeof events;
+    empty: string;
+  }) => (
+    <section className="space-y-4">
+      <PortalHeading
+        flush
+        title={
+          <span className="inline-flex items-center gap-2">
+            <Icon className="h-4 w-4" />
+            {title}
+            <span className="ml-2 rounded bg-primary-foreground/20 px-1.5 py-0.5 align-middle text-xs font-semibold tabular-nums">
+              {list.length}
+            </span>
+          </span>
+        }
+      />
+      {list.length ? (
+        renderEvents(list)
+      ) : (
+        <p className="rounded-xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
+          {empty}
+        </p>
+      )}
+    </section>
+  );
 
   return (
     <div className="mx-auto w-full max-w-7xl space-y-6 p-4 md:p-6 lg:p-8">
@@ -215,120 +365,211 @@ function ActivitiesPage() {
       </div>
 
       {/* ── Summary stats ── */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {summaryCards.map(({ Icon, label, value, sub }) => (
           <div
             key={label}
-            className="rounded-xl border bg-card p-4 shadow-sm hover:shadow-md transition-shadow"
+            className="flex items-center gap-3 rounded-xl border bg-card p-4 shadow-sm"
           >
-            <Icon className="h-4 w-4 text-primary mb-2" />
-            <p className="text-2xl font-bold text-foreground leading-none">{value}</p>
-            <p className="text-xs text-muted-foreground mt-1">{label}</p>
-            <p className="text-[11px] text-primary mt-0.5 font-semibold">{sub}</p>
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+              <Icon className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-2xl font-bold leading-none text-foreground tabular-nums">
+                {value}
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">{label}</p>
+              <p className="truncate text-[11px] text-muted-foreground/80">{sub}</p>
+            </div>
           </div>
         ))}
       </div>
 
+      {/* ── Next event ── */}
+      {nextEvent ? (
+        <button
+          type="button"
+          onClick={() => setSelectedId(nextEvent.id)}
+          className="flex w-full flex-col gap-4 rounded-xl border border-primary/30 bg-primary/5 p-4 text-left transition hover:bg-primary/10 sm:flex-row sm:items-center"
+        >
+          <DateBlock date={nextEvent.date} />
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-semibold text-primary">
+              ກິດຈະກຳຕໍ່ໄປ · {relativeDay(nextEvent.date)}
+            </p>
+            <p className="mt-0.5 truncate text-base font-bold text-foreground">{nextEvent.title}</p>
+            <div className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-muted-foreground">
+              <span className="inline-flex items-center gap-1">
+                <Clock className="h-3.5 w-3.5" />
+                {formatLaoDate(nextEvent.date)}
+                {nextEvent.time ? ` · ${nextEvent.time}` : ""}
+              </span>
+              {nextEvent.location && (
+                <span className="inline-flex items-center gap-1">
+                  <MapPin className="h-3.5 w-3.5" />
+                  {nextEvent.location}
+                </span>
+              )}
+            </div>
+          </div>
+          <span className="inline-flex items-center gap-1 text-sm font-medium text-primary">
+            ເບິ່ງລາຍລະອຽດ <ArrowRight className="h-4 w-4" />
+          </span>
+        </button>
+      ) : (
+        events.length > 0 && (
+          <div className="flex items-center gap-3 rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
+            <CalendarClock className="h-5 w-5 shrink-0" />
+            ຍັງບໍ່ມີກິດຈະກຳທີ່ກຳລັງຈະມາ.
+            {canAddEvent && (
+              <button
+                type="button"
+                onClick={() => setShowAdd(true)}
+                className="ml-auto inline-flex items-center gap-1 font-medium text-primary hover:underline"
+              >
+                <Plus className="h-4 w-4" /> ສ້າງກິດຈະກຳ
+              </button>
+            )}
+          </div>
+        )
+      )}
+
       {/* ── Toolbar ── */}
-      <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-card p-3 shadow-sm">
-        <div className="relative flex-1 min-w-[180px]">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-          <input
-            className="w-full pl-9 pr-3 py-2 rounded-lg border border-border bg-background text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition"
-            placeholder="ຄົ້ນຫາກິດຈະກຳ..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
+      <div className="space-y-3 rounded-xl border bg-card p-3 shadow-sm">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-[180px] flex-1">
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <input
+              className="w-full rounded-lg border border-border bg-background py-2 pl-9 pr-3 text-sm transition focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30"
+              placeholder="ຄົ້ນຫາຊື່, ສະຖານທີ່, ຜູ້ຈັດ..."
+              aria-label="ຄົ້ນຫາກິດຈະກຳ"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+          <div className="flex overflow-hidden rounded-lg border" role="group" aria-label="ສະຖານະ">
+            {(
+              [
+                ["all", "ທັງໝົດ", events.length],
+                ["upcoming", "ກຳລັງຈະມາ", upcoming],
+                ["past", "ຜ່ານມາ", past],
+              ] as const
+            ).map(([k, label, n]) => (
+              <button
+                key={k}
+                type="button"
+                aria-pressed={statusFilter === k}
+                onClick={() => setStatusFilter(k)}
+                className={`px-3 py-2 text-xs font-medium transition ${statusFilter === k ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:bg-muted"}`}
+              >
+                {label} <span className="tabular-nums opacity-80">{n}</span>
+              </button>
+            ))}
+          </div>
+          <div className="flex shrink-0 overflow-hidden rounded-lg border border-border">
+            <button
+              onClick={() => setCalView("grid")}
+              aria-label="ມຸມມອງບັດ"
+              aria-pressed={calView === "grid"}
+              className={`p-2 transition ${calView === "grid" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:bg-muted"}`}
+            >
+              <LayoutGrid className="h-4 w-4" />
+            </button>
+            <button
+              onClick={() => setCalView("list")}
+              aria-label="ມຸມມອງລຳດັບເວລາ"
+              aria-pressed={calView === "list"}
+              className={`p-2 transition ${calView === "list" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:bg-muted"}`}
+            >
+              <List className="h-4 w-4" />
+            </button>
+          </div>
         </div>
-        <div className="flex flex-wrap gap-1.5">
-          {CATEGORIES.map((c) => (
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="ປະເພດ">
+          <button
+            type="button"
+            onClick={() => setCatFilter(null)}
+            aria-pressed={catFilter === null}
+            className={`rounded-full border px-3 py-1 text-xs font-medium transition ${catFilter === null ? "border-transparent bg-foreground text-background" : "border-border bg-background text-foreground hover:border-primary/40"}`}
+          >
+            ທຸກປະເພດ
+          </button>
+          {Array.from(categoryCounts).map(([c, n]) => (
             <button
               key={c}
-              onClick={() => setFilter(c)}
-              className={`px-3 py-1.5 rounded-full text-xs transition font-medium border ${
-                filter === c
-                  ? "bg-primary text-primary-foreground border-transparent font-bold"
-                  : "bg-background text-foreground border-border hover:border-primary/40"
-              }`}
+              type="button"
+              onClick={() => setCatFilter(catFilter === c ? null : c)}
+              aria-pressed={catFilter === c}
+              disabled={n === 0}
+              className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-medium transition disabled:opacity-40 ${catFilter === c ? "border-transparent bg-foreground text-background" : "border-border bg-background text-foreground hover:border-primary/40"}`}
             >
+              <CategoryIcon category={c} className="h-3 w-3" />
               {c}
+              <span className="tabular-nums opacity-70">{n}</span>
             </button>
           ))}
-        </div>
-        <div className="flex border border-border rounded-lg overflow-hidden shrink-0">
-          <button
-            onClick={() => setCalView("grid")}
-            className={`p-2 transition ${calView === "grid" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:bg-muted"}`}
-          >
-            <LayoutGrid className="h-4 w-4" />
-          </button>
-          <button
-            onClick={() => setCalView("list")}
-            className={`p-2 transition ${calView === "list" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:bg-muted"}`}
-          >
-            <List className="h-4 w-4" />
-          </button>
         </div>
       </div>
 
       {/* ── CONTENT ── */}
-      <div className="space-y-6">
-        {filtered.length === 0 ? (
-          <div className="text-center py-24">
-            <CalendarDays className="w-16 h-16 mx-auto text-muted-foreground/40 mb-4" />
-            <h2 className="text-xl font-bold text-foreground mb-2">ຍັງບໍ່ມີກິດຈະກຳ</h2>
-            <p className="text-muted-foreground mb-6 text-sm">
-              ລອງປ່ຽນຕົວກັ່ນຕອງ ຫຼື ສ້າງກິດຈະກຳໃໝ່
-            </p>
-            {canAddEvent && (
-              <button
-                onClick={() => setShowAdd(true)}
-                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-emerald-800 text-white font-bold hover:bg-emerald-700 transition"
-              >
-                <Plus className="w-4 h-4" /> ສ້າງກິດຈະກຳທຳອິດ
-              </button>
-            )}
-          </div>
-        ) : calView === "grid" ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-            {filtered.map((ev, idx) => (
-              <EventCard
-                key={ev.id}
-                ev={ev}
-                idx={idx}
-                stats={statsByEvent(ev.id)}
-                onOpen={() => setSelectedId(ev.id)}
-                onDelete={canDeleteEvent ? () => setDeleteId(ev.id) : undefined}
-              />
-            ))}
-          </div>
-        ) : (
-          <div className="flex flex-col gap-3">
-            {filtered.map((ev) => (
-              <EventRow
-                key={ev.id}
-                ev={ev}
-                stats={statsByEvent(ev.id)}
-                onOpen={() => setSelectedId(ev.id)}
-                onDelete={canDeleteEvent ? () => setDeleteId(ev.id) : undefined}
-              />
-            ))}
-          </div>
-        )}
-      </div>
+      {events.length === 0 || filtered.length === 0 ? (
+        <div className="py-20 text-center">
+          <CalendarDays className="mx-auto mb-4 h-14 w-14 text-muted-foreground/40" />
+          <h2 className="mb-2 text-lg font-bold text-foreground">
+            {events.length === 0 ? "ຍັງບໍ່ມີກິດຈະກຳ" : "ບໍ່ພົບກິດຈະກຳທີ່ກົງກັບຕົວກອງ"}
+          </h2>
+          <p className="mb-6 text-sm text-muted-foreground">
+            {events.length === 0
+              ? "ເລີ່ມຕົ້ນໂດຍການສ້າງກິດຈະກຳທຳອິດຂອງຕະກູນ"
+              : "ລອງປ່ຽນຄຳຄົ້ນຫາ, ສະຖານະ ຫຼື ປະເພດ"}
+          </p>
+          {events.length === 0 && canAddEvent && (
+            <button
+              onClick={() => setShowAdd(true)}
+              className="inline-flex items-center gap-2 rounded-xl bg-primary px-6 py-3 font-bold text-primary-foreground transition hover:bg-primary/90"
+            >
+              <Plus className="h-4 w-4" /> ສ້າງກິດຈະກຳທຳອິດ
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-8">
+          {statusFilter !== "past" && (
+            <Section
+              title="ກຳລັງຈະມາ"
+              Icon={CalendarClock}
+              list={upcomingList}
+              empty="ບໍ່ມີກິດຈະກຳທີ່ກຳລັງຈະມາ ຕາມຕົວກອງນີ້"
+            />
+          )}
+          {statusFilter !== "upcoming" && (
+            <Section
+              title="ຜ່ານມາແລ້ວ"
+              Icon={CalendarCheck}
+              list={pastList}
+              empty="ບໍ່ມີກິດຈະກຳທີ່ຜ່ານມາ ຕາມຕົວກອງນີ້"
+            />
+          )}
+        </div>
+      )}
 
       {/* ── EVENT DETAIL MODAL ── */}
       {selectedId != null && (
         <EventDetailModal
           eventId={selectedId}
           onClose={() => setSelectedId(null)}
-          onOpenFinance={(evId: number | null, action?: "income" | "expense") => {
-            setSelectedId(null);
-            navigate({
-              to: "/finance",
-              search: evId != null ? { event: evId, ...(action ? { action } : {}) } : {},
-            });
-          }}
+          // Only people who may record finance get the "add in treasury" shortcut.
+          onOpenFinance={
+            perms.canCreate("finance")
+              ? (evId: number | null, action?: "income" | "expense") => {
+                  setSelectedId(null);
+                  navigate({
+                    to: "/finance",
+                    search: evId != null ? { event: evId, ...(action ? { action } : {}) } : {},
+                  });
+                }
+              : undefined
+          }
           onRequestDelete={
             canDeleteEvent
               ? () => {
@@ -366,9 +607,7 @@ function ActivitiesPage() {
 
               <div className="space-y-3">
                 <div>
-                  <label className="block text-xs font-bold text-emerald-600 mb-1">
-                    ຊື່ກິດຈະກຳ *
-                  </label>
+                  <label className="block text-xs font-bold text-emerald-600 mb-1">ຊື່ກິດຈະກຳ *</label>
                   <input
                     type="text"
                     placeholder="ຕົວຢ່າງ: ງານປະຊຸມຄອບຄົວປະຈຳປີ"
@@ -379,9 +618,7 @@ function ActivitiesPage() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-emerald-600 mb-1">
-                    ຜູ້ຈັດງານ *
-                  </label>
+                  <label className="block text-xs font-bold text-emerald-600 mb-1">ຜູ້ຈັດງານ *</label>
                   <SearchableMemberSelect
                     value={eventForm.organizerId}
                     onChange={(id) =>
@@ -436,9 +673,7 @@ function ActivitiesPage() {
                         onChange={(e) => setEventField("timeStart", e.target.value)}
                         className="w-full px-3 py-2.5 rounded-lg border border-border bg-muted/30 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-400/40 focus:border-emerald-400 transition"
                       />
-                      <span className="mt-1 block text-[11px] text-muted-foreground">
-                        ເວລາເລີ່ມ
-                      </span>
+                      <span className="mt-1 block text-[11px] text-muted-foreground">ເວລາເລີ່ມ</span>
                     </div>
                     <div>
                       <input
@@ -447,17 +682,13 @@ function ActivitiesPage() {
                         onChange={(e) => setEventField("timeEnd", e.target.value)}
                         className="w-full px-3 py-2.5 rounded-lg border border-border bg-muted/30 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-400/40 focus:border-emerald-400 transition"
                       />
-                      <span className="mt-1 block text-[11px] text-muted-foreground">
-                        ເວລາສິ້ນສຸດ
-                      </span>
+                      <span className="mt-1 block text-[11px] text-muted-foreground">ເວລາສິ້ນສຸດ</span>
                     </div>
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-emerald-600 mb-1">
-                    ສະຖານທີ່ *
-                  </label>
+                  <label className="block text-xs font-bold text-emerald-600 mb-1">ສະຖານທີ່ *</label>
                   <input
                     type="text"
                     placeholder="ບ້ານ, ຮ້ານອາຫານ, ຫ້ອງປະຊຸມ ຫຼື ສະຖານທີ່ອື່ນ"

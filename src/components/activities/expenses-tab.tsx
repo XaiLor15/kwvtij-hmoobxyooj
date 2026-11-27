@@ -25,12 +25,14 @@ export function ExpensesTab({
         <div className="text-center py-10 text-sm text-muted-foreground space-y-3">
           <DollarSign className="w-10 h-10 mx-auto opacity-30" />
           <p>ຍັງບໍ່ມີຄ່າໃຊ້ຈ່າຍທີ່ເຊື່ອມກັບງານນີ້</p>
-          <button
-            onClick={onOpenFinance}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-600 transition"
-          >
-            <ExternalLink className="w-3.5 h-3.5" /> ເພີ່ມລາຍຈ່າຍໃນຄັງເງິນ
-          </button>
+          {onOpenFinance && (
+            <button
+              onClick={onOpenFinance}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-600 transition"
+            >
+              <ExternalLink className="w-3.5 h-3.5" /> ເພີ່ມລາຍຈ່າຍໃນຄັງເງິນ
+            </button>
+          )}
         </div>
       ) : (
         expenses.map((x) => (

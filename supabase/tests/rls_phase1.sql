@@ -53,8 +53,9 @@ SELECT pg_temp.try('anon cannot update member_relations', 'anon', NULL,
   $q$UPDATE public.member_relations SET relation_type = 'spouse' WHERE member_id = 1$q$, false);
 SELECT pg_temp.try('anon cannot insert transactions', 'anon', NULL,
   $q$INSERT INTO public.transactions (id, direction, amount) VALUES ('T-ANON', 'income', 1)$q$, false);
-SELECT pg_temp.try('anon cannot read transactions', 'anon', NULL,
-  $q$SELECT * FROM public.transactions$q$, false);
+-- Finance is public to read since 20261127120000_public_finance_read.sql.
+SELECT pg_temp.try('anon reads transactions', 'anon', NULL,
+  $q$SELECT * FROM public.transactions$q$, true);
 SELECT pg_temp.try('anon cannot read member phone', 'anon', NULL,
   $q$SELECT phone FROM public.members$q$, false);
 SELECT pg_temp.try('anon reads public member columns', 'anon', NULL,
@@ -67,8 +68,14 @@ SELECT pg_temp.try('pending cannot update members', 'authenticated', '00000000-0
   $q$UPDATE public.members SET name = 'X' WHERE id = 1$q$, false);
 SELECT pg_temp.try('pending cannot delete transactions', 'authenticated', '00000000-0000-0000-0000-00000000000c',
   $q$DELETE FROM public.transactions$q$, false);
-SELECT pg_temp.try('pending cannot read transactions', 'authenticated', '00000000-0000-0000-0000-00000000000c',
-  $q$SELECT * FROM public.transactions$q$, false);
+SELECT pg_temp.try('pending reads transactions', 'authenticated', '00000000-0000-0000-0000-00000000000c',
+  $q$SELECT * FROM public.transactions$q$, true);
+SELECT pg_temp.try('anon cannot update transactions', 'anon', NULL,
+  $q$UPDATE public.transactions SET amount = 0$q$, false);
+SELECT pg_temp.try('anon cannot delete transactions', 'anon', NULL,
+  $q$DELETE FROM public.transactions$q$, false);
+SELECT pg_temp.try('pending cannot update transactions', 'authenticated', '00000000-0000-0000-0000-00000000000c',
+  $q$UPDATE public.transactions SET amount = 0$q$, false);
 SELECT pg_temp.try('pending cannot read members table (phone)', 'authenticated', '00000000-0000-0000-0000-00000000000c',
   $q$SELECT phone FROM public.members$q$, false);
 SELECT pg_temp.try('pending reads members_public view', 'authenticated', '00000000-0000-0000-0000-00000000000c',

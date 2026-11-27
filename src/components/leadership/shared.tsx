@@ -1,13 +1,5 @@
 // Part of the /leadership page (split out of src/routes/leadership.tsx).
-import {
-  Award,
-  Building2,
-  Calendar,
-  CheckCircle2,
-  ScrollText,
-  Users,
-  type LucideIcon,
-} from "lucide-react";
+import { Award, CheckCircle2, ScrollText, Users, type LucideIcon } from "lucide-react";
 
 export const PALETTE = ["#2d6a4f", "#40916c", "#52b788", "#74c69d", "#95d5b2", "#b7e4c7"];
 
@@ -46,6 +38,10 @@ export interface Leader {
   active?: boolean;
   displayOrder?: number;
   photo?: string | null;
+  /** From the linked member record. */
+  memberGen?: number;
+  memberAge?: number;
+  village?: string;
 }
 
 export interface OrgNode {
@@ -80,10 +76,26 @@ export const POSITION_RANK: Record<string, number> = POSITIONS.reduce(
 
 // Priority/seniority rank for the list view: active leaders first (ordered
 // by position hierarchy), then advisors, then former leaders. Lower = higher rank.
+export function positionRank(position: string): number {
+  const p = (position || "").trim();
+  if (!p) return 50;
+  if (p in POSITION_RANK) return POSITION_RANK[p];
+  // Short forms ("ປະທານ" for "ປະທານຕະກູນ", "ການເງິນ" for the finance committee).
+  const prefix = POSITIONS.findIndex((x) => x.startsWith(p) || p.startsWith(x));
+  if (prefix >= 0) return prefix;
+  const part = POSITIONS.findIndex((x) => x.includes(p));
+  return part >= 0 ? part : 50;
+}
+
 export function rankLeader(l: Leader): number {
   const statusOrder = l.status === "active" ? 0 : l.status === "advisor" ? 1 : 2;
-  const posRank = POSITION_RANK[l.position] ?? 50;
-  return statusOrder * 1000 + posRank;
+  // Ties keep the manual display order, then the id.
+  return (
+    statusOrder * 1_000_000 +
+    positionRank(l.position) * 10_000 +
+    (Number(l.displayOrder) || 0) * 10 +
+    (l.id % 10)
+  );
 }
 
 export const LEADER_SECTION_META: Record<Leader["status"], { label: string; Icon: LucideIcon }> = {
@@ -98,15 +110,26 @@ export function computeLeadershipStats(leaders: Leader[]) {
   const advisors = leaders.filter((l) => l.status === "advisor").length;
   const former = leaders.filter((l) => l.status === "former").length;
   const departments = new Set(leaders.map((l) => l.department).filter(Boolean)).size;
-  const positions = new Set(leaders.map((l) => l.position).filter(Boolean)).size;
   return [
-    { label: "ຄະນະນຳທັງໝົດ", value: String(total), trend: "", Icon: Users },
-    { label: "ກຳລັງດຳລົງຕຳແໜ່ງ", value: String(active), trend: "", Icon: CheckCircle2 },
-    { label: "ອາວຸໂສທີ່ປຶກສາ", value: String(advisors), trend: "", Icon: Award },
-    { label: "ຈຳນວນພາກສ່ວນ", value: String(departments), trend: "", Icon: Building2 },
-    { label: "ຜູ້ນຳຮຸ່ນກ່ອນ", value: String(former), trend: "", Icon: ScrollText },
-    { label: "ຈຳນວນຕຳແໜ່ງ", value: String(positions), trend: "", Icon: Calendar },
+    {
+      label: "ຄະນະນຳທັງໝົດ",
+      value: String(total),
+      desc: departments ? `${departments} ພາກສ່ວນ` : "ລາຍຊື່",
+      Icon: Users,
+    },
+    { label: "ດຳລົງຕຳແໜ່ງ", value: String(active), desc: "ຄະນະບໍລິຫານປັດຈຸບັນ", Icon: CheckCircle2 },
+    { label: "ທີ່ປຶກສາ", value: String(advisors), desc: "ອາວຸໂສທີ່ປຶກສາ", Icon: Award },
+    { label: "ອະດີດຜູ້ນຳ", value: String(former), desc: "ຮຸ່ນກ່ອນ", Icon: ScrollText },
   ];
+}
+
+/** Term label, e.g. "2022 – ປັດຈຸບັນ" or "2015 – 2020"; empty when unknown. */
+export function termLabel(l: Pick<Leader, "startYear" | "endYear" | "status">): string {
+  const start = Number(l.startYear) || 0;
+  const end = Number(l.endYear) || 0;
+  if (!start && !end) return "";
+  if (start && !end) return `${start} – ${l.status === "active" ? "ປັດຈຸບັນ" : "?"}`;
+  return `${start || "?"} – ${end}`;
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────

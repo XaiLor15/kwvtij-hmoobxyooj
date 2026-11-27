@@ -1,21 +1,6 @@
 // Part of the /elders page (split out of src/routes/elders.tsx).
-import { MEMBERS, useMembers } from "@/lib/members-data";
-import {
-  Award,
-  Cake,
-  Flame,
-  HeartPulse,
-  Image,
-  Leaf,
-  Lightbulb,
-  Medal,
-  Music,
-  Scale,
-  Sparkles,
-  TreePine,
-  UserPlus,
-  Users,
-} from "lucide-react";
+import { MAX_PLAUSIBLE_AGE } from "@/lib/lineage";
+import { Cake, Flame, HeartPulse, Image, UserPlus, Users } from "lucide-react";
 
 export const ELDER_PALETTE = [
   { color: "#1b4332", accentColor: "#2d6a4f" },
@@ -76,6 +61,9 @@ export interface Elder {
   accentColor: string;
   children: number;
   grandchildren: number;
+  /** All generations below (from the family tree). */
+  descendants?: number;
+  image?: string | null;
   // Columns from the elders table (see person-store.ts)
   position?: string;
   photo?: string | null;
@@ -96,62 +84,51 @@ export function computeElderStats(eldersArr: Elder[]) {
   const deceased = eldersArr.filter((e) => e.status === "deceased").length;
   const males = eldersArr.filter((e) => e.gender === "male").length;
   const females = eldersArr.filter((e) => e.gender === "female").length;
-  const ages = eldersArr.filter((e) => typeof e.age === "number").map((e) => e.age as number);
-  const oldest = ages.length ? Math.max(...ages) : 0;
+  // Ages of living elders only, ignoring impossible values (data errors).
+  const ages = eldersArr
+    .filter((e) => e.status !== "deceased" && typeof e.age === "number" && e.age > 0)
+    .map((e) => e.age as number)
+    .filter((a) => a <= MAX_PLAUSIBLE_AGE);
+  const suspect = eldersArr.filter((e) => (e.age ?? 0) > MAX_PLAUSIBLE_AGE).length;
+  const avg = ages.length ? Math.round(ages.reduce((a, b) => a + b, 0) / ages.length) : 0;
   return [
-    { label: "ຜູ້ອາວຸໂສທັງໝົດ", value: String(total), Icon: Users, desc: "ທຸກລຸ້ນ" },
-    { label: "ອາຍຸສູງສຸດ", value: oldest ? String(oldest) : "—", Icon: Cake, desc: "ປີ" },
-    { label: "ຜູ້ຊາຍ", value: String(males), Icon: TreePine, desc: "ເພດຊາຍ" },
-    { label: "ຜູ້ຍິງ", value: String(females), Icon: Medal, desc: "ເພດຍິງ" },
+    {
+      label: "ຜູ້ອາວຸໂສທັງໝົດ",
+      value: String(total),
+      Icon: Users,
+      desc: `ຊາຍ ${males} · ຍິງ ${females}`,
+    },
     {
       label: "ຍັງມີຊີວິດ",
       value: String(living + advisors),
       Icon: HeartPulse,
-      desc: `ທີ່ປຶກສາ ${advisors} ຄົນ`,
+      desc: advisors ? `ໃນນັ້ນ ທີ່ປຶກສາ ${advisors}` : "ຄົນ",
     },
-    { label: "ລ່ວງລັບ", value: String(deceased), Icon: Flame, desc: "ອະນຸສອນ" },
+    { label: "ລ່ວງລັບ", value: String(deceased), Icon: Flame, desc: "ລະນຶກເຖິງ" },
+    {
+      label: "ອາຍຸສະເລ່ຍ",
+      value: avg ? `${avg} ປີ` : "—",
+      Icon: Cake,
+      desc: ages.length
+        ? `ສູງສຸດ ${Math.max(...ages)} ປີ${suspect ? ` · ${suspect} ຕ້ອງກວດ` : ""}`
+        : suspect
+          ? `${suspect} ຄົນອາຍຸຕ້ອງກວດ`
+          : "ບໍ່ມີຂໍ້ມູນອາຍຸ",
+    },
   ];
 }
 
-export function computeCulturalRoles(eldersArr: Elder[]) {
-  const total = eldersArr.length;
-  const living = eldersArr.filter((e) => e.status !== "deceased").length;
-  const advisors = eldersArr.filter((e) => e.status === "advisor").length;
-  const male = eldersArr.filter((e) => e.gender === "male").length;
-  const female = eldersArr.filter((e) => e.gender === "female").length;
-  return [
-    {
-      Icon: Sparkles,
-      title: "ຜູ້ໃຫ້ພອນ",
-      desc: "ດຳເນີນພິທີໃຫ້ພອນໃນງານສຳຄັນຕ່າງໆ ຂອງຕະກູນ",
-      count: Math.max(0, Math.round(living * 0.25)),
-    },
-    {
-      Icon: Scale,
-      title: "ຜູ້ໄກ່ເກ່ຍ",
-      desc: "ແກ້ໄຂຂໍ້ຂັດແຍ່ງ ແລະ ສ້າງຄວາມສາມັກຄີໃນຕະກູນ",
-      count: Math.max(0, advisors),
-    },
-    { Icon: Award, title: "ຜູ້ສືບທອດ", desc: "ຮັກສາ ແລະ ຖ່າຍທອດປະເພນີ ແລະ ຄ່ານິຍົມ", count: total },
-    {
-      Icon: Leaf,
-      title: "ຜູ້ຮູ້ສະໝຸນໄພ",
-      desc: "ມີຄວາມຮູ້ດ້ານຢາສະໝຸນໄພ ແລະ ການດູແລສຸຂະພາບ",
-      count: female,
-    },
-    {
-      Icon: Music,
-      title: "ຜູ້ຮູ້ດົນຕີ",
-      desc: "ຮັກສາ ແລະ ສອນດົນຕີ ແລະ ເພງຂອງຕະກູນ",
-      count: Math.max(0, Math.round(male * 0.4)),
-    },
-    {
-      Icon: Lightbulb,
-      title: "ທີ່ປຶກສາ",
-      desc: "ໃຫ້ຄຳປຶກສາ ແລະ ແນະນຳໃນການຕັດສິນໃຈສຳຄັນ",
-      count: Math.max(advisors, Math.round(total * 0.5)),
-    },
-  ];
+/** Elders grouped by their recorded role (real data only). */
+export function groupByRole(eldersArr: Elder[]) {
+  const groups = new Map<string, Elder[]>();
+  for (const e of eldersArr) {
+    const key = (e.role || "").trim() || "ບໍ່ໄດ້ລະບຸບົດບາດ";
+    groups.set(key, [...(groups.get(key) ?? []), e]);
+  }
+  return [...groups.entries()].sort(
+    (a, b) =>
+      Number(a[0] === "ບໍ່ໄດ້ລະບຸບົດບາດ") - Number(b[0] === "ບໍ່ໄດ້ລະບຸບົດບາດ") || b[1].length - a[1].length,
+  );
 }
 
 export const quickActions = [

@@ -1,84 +1,106 @@
 // Part of the /activities page (split out of src/routes/activities.tsx).
 import { CategoryIcon } from "./category-icon";
-import { CATEGORY_BAND, EventStats, eventStatus, fmtKip } from "./shared";
+import { DateBlock, RelativeChip } from "./date-block";
+import { CAT_COLORS, type EventCollection, type EventStats, fmtKip } from "./shared";
+import { getEventStatus } from "@/lib/events-data";
+import { percent } from "@/lib/money";
 import { type ClanEvent } from "@/lib/models";
-import { CalendarDays, ChevronRight, MapPin, Trash2, Users } from "lucide-react";
+import { ChevronRight, Clock, MapPin, Trash2, Users } from "lucide-react";
 
-// ── Event Row (list) ────────────────────────────────────────────────────────
+// ── Event Row (timeline list) ───────────────────────────────────────────────
 export function EventRow({
   ev,
   stats,
+  collection,
   onOpen,
   onDelete,
 }: {
   ev: ClanEvent;
   stats: EventStats;
+  collection?: EventCollection;
   onOpen: () => void;
   onDelete?: () => void;
 }) {
-  const st = eventStatus(ev);
-  const bandClass = CATEGORY_BAND[ev.category] ?? "from-emerald-800 to-emerald-500";
+  const past = getEventStatus(ev) === "past";
+  const cat = CAT_COLORS[ev.category];
+  const pct = collection ? percent(collection.collected, collection.expected) : null;
 
   return (
     <div
-      className="flex items-center gap-4 p-4 rounded-xl border border-border bg-card shadow-sm hover:shadow-md cursor-pointer transition-shadow"
+      role="button"
+      tabIndex={0}
       onClick={onOpen}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onOpen();
+        }
+      }}
+      className="group flex cursor-pointer items-center gap-3 rounded-xl border bg-card p-3 shadow-xs transition-shadow hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:gap-4"
     >
-      <div
-        className={`w-14 h-14 rounded-xl bg-gradient-to-br ${bandClass} flex items-center justify-center shrink-0`}
-      >
-        <CategoryIcon category={ev.category} className="w-7 h-7 text-white/80" />
-      </div>
+      <DateBlock date={ev.date} className={past ? "opacity-70" : ""} />
 
-      <div className="flex-1 min-w-0 space-y-1">
-        <div className="flex gap-2 flex-wrap">
+      <div className="min-w-0 flex-1 space-y-1">
+        <div className="flex flex-wrap items-center gap-1.5">
           <span
-            className="rounded-full px-2.5 py-0.5 text-xs font-bold"
-            style={{ background: st.bg, color: st.text }}
+            className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold"
+            style={{ background: cat?.bg || "#f0f7f4", color: cat?.text || "#2d6a4f" }}
           >
-            {st.label}
-          </span>
-          <span className="rounded-full px-2.5 py-0.5 text-xs bg-muted text-emerald-600">
+            <CategoryIcon category={ev.category} className="h-3 w-3" />
             {ev.category}
           </span>
+          <RelativeChip date={ev.date} />
         </div>
-        <h3 className="text-sm font-bold text-foreground truncate">{ev.title}</h3>
-        <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+        <h3 className="truncate text-sm font-bold text-foreground">{ev.title}</h3>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+          {ev.time && (
+            <span className="flex items-center gap-1">
+              <Clock className="h-3 w-3" />
+              {ev.time}
+            </span>
+          )}
+          {ev.location && (
+            <span className="flex min-w-0 items-center gap-1">
+              <MapPin className="h-3 w-3 shrink-0" />
+              <span className="truncate">{ev.location}</span>
+            </span>
+          )}
           <span className="flex items-center gap-1">
-            <CalendarDays className="w-3 h-3" />
-            {ev.date}
-          </span>
-          <span className="flex items-center gap-1">
-            <MapPin className="w-3 h-3" />
-            {ev.location}
-          </span>
-          <span className="flex items-center gap-1">
-            <Users className="w-3 h-3" />
-            {stats?.attendees ?? 0} ຄົນ
+            <Users className="h-3 w-3" />
+            {stats.attendees} ຄົນ
           </span>
         </div>
       </div>
 
-      <div className="text-right shrink-0 hidden sm:block">
-        <div className="font-bold text-emerald-700 text-sm">{fmtKip(ev.expectedPerMember)} ກີບ</div>
-        <div className="text-xs text-muted-foreground">ຕໍ່ຄົນ</div>
+      <div className="hidden shrink-0 text-right sm:block">
+        {ev.expectedPerMember > 0 && (
+          <div className="text-sm font-bold tabular-nums text-foreground">
+            {fmtKip(ev.expectedPerMember)} ກີບ
+          </div>
+        )}
+        <div className="text-xs text-muted-foreground">
+          {pct != null && collection && collection.expected > 0
+            ? `ເກັບໄດ້ ${pct}%`
+            : ev.expectedPerMember > 0
+              ? "ຕໍ່ຄົນ"
+              : ""}
+        </div>
       </div>
 
-      {onDelete ? (
+      {onDelete && (
         <button
           onClick={(e) => {
             e.stopPropagation();
             onDelete();
           }}
-          className="w-7 h-7 rounded-lg flex items-center justify-center text-rose-500 hover:bg-rose-50 transition shrink-0"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition hover:bg-rose-50 hover:text-rose-600"
           title="ລຶບກິດຈະກຳ"
+          aria-label={`ລຶບ ${ev.title}`}
         >
-          <Trash2 className="w-4 h-4" />
+          <Trash2 className="h-4 w-4" />
         </button>
-      ) : (
-        <span className="w-7 shrink-0" />
       )}
-      <ChevronRight className="w-4 h-4 text-muted-foreground shrink-0" />
+      <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/50" />
     </div>
   );
 }

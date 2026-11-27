@@ -72,7 +72,7 @@
   --card-foreground: oklch(0.21 0.04 260);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.21 0.04 260);
-  --primary: oklch(0.4 0.11 258);
+  --primary: oklch(0.45 0.15 258);
   --primary-foreground: oklch(0.99 0.003 250);
   --secondary: oklch(0.965 0.008 250);
   --secondary-foreground: oklch(0.28 0.05 260);
@@ -280,3 +280,8 @@
 /* Permission-based visibility is handled in React (usePermissions) and enforced
  * by the database (RLS). The old CSS rules that hid buttons by icon for guests
  * were removed: they also hid allowed actions (e.g. Export) and masked bugs. */
+
+/* Portal section tab: slanted right edge (see components/portal/portal-section.tsx). */
+.portal-tab {
+  clip-path: polygon(0 0, 100% 0, calc(100% - 1.5rem) 100%, 0 100%);
+}

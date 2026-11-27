@@ -4,31 +4,24 @@ import { type LucideIcon } from "lucide-react";
 export function StatCard({
   label,
   value,
-  trend,
+  desc,
   Icon,
 }: {
   label: string;
   value: string;
-  trend: string;
+  desc?: string;
   Icon: LucideIcon;
 }) {
-  const isPositive = trend && trend.startsWith("+");
   return (
-    <div className="rounded-xl border bg-card shadow-sm p-4 flex items-center gap-3 min-w-0">
-      <div className="w-11 h-11 rounded-lg bg-primary/10 flex items-center justify-center flex-shrink-0">
-        <Icon className="w-5 h-5 text-primary" />
+    <div className="flex min-w-0 items-center gap-3 rounded-xl border bg-card p-4 shadow-sm">
+      <div className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-lg bg-primary/10">
+        <Icon className="h-5 w-5 text-primary" />
       </div>
-      <div className="flex-1 min-w-0">
-        <div className="text-2xl font-bold text-foreground leading-none">{value}</div>
-        <div className="text-xs text-muted-foreground mt-1 truncate">{label}</div>
+      <div className="min-w-0 flex-1">
+        <div className="text-2xl font-bold leading-none text-foreground tabular-nums">{value}</div>
+        <div className="mt-1 text-xs font-medium text-muted-foreground">{label}</div>
+        {desc && <div className="mt-0.5 text-[11px] text-muted-foreground/80">{desc}</div>}
       </div>
-      {trend ? (
-        <span
-          className={`text-xs font-semibold px-2 py-0.5 rounded-full flex-shrink-0 ${isPositive ? "bg-emerald-50 text-emerald-700" : "bg-muted text-muted-foreground"}`}
-        >
-          {trend}
-        </span>
-      ) : null}
     </div>
   );
 }

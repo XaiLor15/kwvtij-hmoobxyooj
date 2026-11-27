@@ -1,132 +1,145 @@
 // Part of the /activities page (split out of src/routes/activities.tsx).
 import { CategoryIcon } from "./category-icon";
-import { CATEGORY_BAND, CAT_COLORS, EventStats, eventStatus, fmtKip } from "./shared";
+import { DateBlock, RelativeChip } from "./date-block";
+import { CATEGORY_BAND, CAT_COLORS, type EventCollection, type EventStats, fmtKip } from "./shared";
+import { formatLaoDate } from "@/lib/dates";
+import { getEventStatus } from "@/lib/events-data";
+import { percent } from "@/lib/money";
 import { type ClanEvent } from "@/lib/models";
-import { Banknote, CalendarDays, Clock, MapPin, Trash2 } from "lucide-react";
+import { Clock, MapPin, Trash2, User, Users } from "lucide-react";
 
 // ── Event Card (grid) ───────────────────────────────────────────────────────
 export function EventCard({
   ev,
-  idx,
   stats,
+  collection,
   onOpen,
   onDelete,
 }: {
   ev: ClanEvent;
-  idx: number;
   stats: EventStats;
+  /** Only passed to people allowed to see finance figures. */
+  collection?: EventCollection;
   onOpen: () => void;
   onDelete?: () => void;
 }) {
-  const st = eventStatus(ev);
+  const past = getEventStatus(ev) === "past";
   const bandClass = CATEGORY_BAND[ev.category] ?? "from-emerald-800 to-emerald-500";
+  const cat = CAT_COLORS[ev.category];
+  const pct = collection ? percent(collection.collected, collection.expected) : 0;
 
   return (
     <div
-      className="rounded-xl border border-border bg-card shadow-sm hover:shadow-md transition-shadow cursor-pointer overflow-hidden group"
+      role="button"
+      tabIndex={0}
       onClick={onOpen}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onOpen();
+        }
+      }}
+      className={`group relative flex cursor-pointer flex-col overflow-hidden rounded-xl border bg-card shadow-sm transition-shadow hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${past ? "" : "border-primary/30"}`}
     >
-      {/* Cover band */}
-      <div
-        className={`h-28 bg-gradient-to-br ${bandClass} flex items-center justify-center relative`}
-      >
-        <CategoryIcon category={ev.category} className="w-14 h-14 text-white/80" />
+      {/* Thin category band */}
+      <div className={`h-1.5 bg-gradient-to-r ${bandClass} ${past ? "opacity-50" : ""}`} />
 
-        <div className="absolute top-2.5 left-2.5">
-          <span
-            className="rounded-full px-2.5 py-0.5 text-xs font-bold flex items-center gap-1"
-            style={{ background: st.bg, color: st.text }}
-          >
-            <span
-              className="inline-block w-1.5 h-1.5 rounded-full"
-              style={{ background: st.dot }}
-            />
-            {st.label}
-          </span>
-        </div>
-
-        <span
-          className="absolute top-2.5 right-2.5 rounded-full px-2.5 py-0.5 text-xs font-bold"
-          style={{
-            background: (CAT_COLORS[ev.category] || {}).bg || "#f0f7f4",
-            color: (CAT_COLORS[ev.category] || {}).text || "#2d6a4f",
-          }}
-        >
-          {ev.category}
-        </span>
-      </div>
-
-      <div className="p-4 space-y-3">
-        <h3 className="text-sm font-bold text-foreground leading-snug line-clamp-2">{ev.title}</h3>
-
-        <div className="space-y-0.5">
-          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <CalendarDays className="w-3.5 h-3.5 shrink-0" />
-            {ev.date}
-            <span className="mx-1 text-border">·</span>
-            <Clock className="w-3.5 h-3.5 shrink-0" />
-            {ev.time}
-          </div>
-          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <MapPin className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">{ev.location}</span>
-          </div>
-        </div>
-
-        {/* Meta row — live from stores */}
-        <div className="flex gap-4">
-          <div className="text-center">
-            <div className="font-bold text-emerald-700 text-base">{stats?.attendees ?? 0}</div>
-            <div className="text-[10px] text-muted-foreground">ຄົນ</div>
-          </div>
-          <div className="text-center">
-            <div className="font-bold text-sky-600 text-base">{stats?.donors ?? 0}</div>
-            <div className="text-[10px] text-muted-foreground">ຜູ້ບໍລິຈາກ</div>
-          </div>
-          <div className="text-center">
-            <div className="font-bold text-amber-600 text-base">
-              {fmtKip(stats?.collected ?? 0)}
+      <div className="flex flex-1 flex-col gap-3 p-4">
+        <div className="flex items-start gap-3">
+          <DateBlock date={ev.date} className={past ? "opacity-70" : ""} />
+          <div className="min-w-0 flex-1">
+            <div className="mb-1 flex flex-wrap items-center gap-1.5">
+              <span
+                className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                style={{ background: cat?.bg || "#f0f7f4", color: cat?.text || "#2d6a4f" }}
+              >
+                <CategoryIcon category={ev.category} className="h-3 w-3" />
+                {ev.category}
+              </span>
+              <RelativeChip date={ev.date} />
             </div>
-            <div className="text-[10px] text-muted-foreground">ກີບ</div>
+            <h3 className="line-clamp-2 text-sm font-bold leading-snug text-foreground">
+              {ev.title}
+            </h3>
           </div>
         </div>
 
-        {/* Contribution per member */}
-        <div className="flex items-center justify-between rounded-lg bg-emerald-50 px-3 py-2 text-xs">
-          <span className="text-emerald-700">ຈຳນວນເງິນຕໍ່ຄົນ</span>
-          <span className="font-bold text-emerald-800">{fmtKip(ev.expectedPerMember)} ກີບ</span>
-        </div>
-
-        <div className="flex gap-2">
-          <button
-            className="flex-1 text-center py-1.5 rounded-lg bg-emerald-50 text-emerald-700 text-xs font-semibold hover:bg-emerald-100 transition"
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpen();
-            }}
-          >
-            ເບິ່ງລາຍລະອຽດ
-          </button>
-          <button
-            className="px-3 py-1.5 rounded-lg bg-amber-50 text-amber-700 hover:bg-amber-100 transition"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <Banknote className="w-3.5 h-3.5" />
-          </button>
-          {onDelete && (
-            <button
-              className="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 transition"
-              onClick={(e) => {
-                e.stopPropagation();
-                onDelete();
-              }}
-              title="ລຶບກິດຈະກຳ"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
+        <dl className="space-y-1 text-xs text-muted-foreground">
+          <div className="flex items-center gap-1.5">
+            <Clock className="h-3.5 w-3.5 shrink-0" />
+            <dd className="truncate">
+              {formatLaoDate(ev.date)}
+              {ev.time ? ` · ${ev.time}` : ""}
+            </dd>
+          </div>
+          {ev.location && (
+            <div className="flex items-center gap-1.5">
+              <MapPin className="h-3.5 w-3.5 shrink-0" />
+              <dd className="truncate">{ev.location}</dd>
+            </div>
           )}
+          {ev.organizer && (
+            <div className="flex items-center gap-1.5">
+              <User className="h-3.5 w-3.5 shrink-0" />
+              <dd className="truncate">ຜູ້ຈັດ: {ev.organizer}</dd>
+            </div>
+          )}
+        </dl>
+
+        {ev.description && (
+          <p className="line-clamp-2 text-xs leading-relaxed text-foreground/80">
+            {ev.description}
+          </p>
+        )}
+
+        <div className="mt-auto space-y-2">
+          {collection && collection.expected > 0 ? (
+            <div className="space-y-1 rounded-lg bg-muted/50 p-2.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-muted-foreground">
+                  ເກັບເງິນ {collection.paid}/{collection.members} ຄົນ
+                </span>
+                <span className="font-semibold tabular-nums text-primary">{pct}%</span>
+              </div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+                <div
+                  className="h-full rounded-full bg-primary"
+                  style={{ width: `${Math.min(100, pct)}%` }}
+                />
+              </div>
+              <p className="text-[11px] tabular-nums text-muted-foreground">
+                {fmtKip(collection.collected)} / {fmtKip(collection.expected)} ກີບ
+              </p>
+            </div>
+          ) : null}
+
+          <div className="flex items-center justify-between border-t pt-2.5 text-xs">
+            <span className="inline-flex items-center gap-1 text-muted-foreground">
+              <Users className="h-3.5 w-3.5" />
+              {stats.attendees} ຄົນເຂົ້າຮ່ວມ
+            </span>
+            {ev.expectedPerMember > 0 && (
+              <span className="font-semibold text-foreground tabular-nums">
+                {fmtKip(ev.expectedPerMember)} ກີບ/ຄົນ
+              </span>
+            )}
+          </div>
         </div>
       </div>
+
+      {onDelete && (
+        <button
+          className="absolute right-2 top-3 rounded-md p-1.5 text-muted-foreground opacity-0 transition hover:bg-rose-50 hover:text-rose-600 focus:opacity-100 group-hover:opacity-100"
+          onClick={(e) => {
+            e.stopPropagation();
+            onDelete();
+          }}
+          title="ລຶບກິດຈະກຳ"
+          aria-label={`ລຶບ ${ev.title}`}
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
+      )}
     </div>
   );
 }

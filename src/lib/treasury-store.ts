@@ -1,9 +1,10 @@
 // Treasury (transactions) store — public.transactions, realtime-synced.
-// Readable by approved members/admins only; writable by admins only (RLS).
+// Readable by everyone, visitors included (20261127120000_public_finance_read.sql);
+// writable by admins only (RLS).
 import { supabase } from "@/integrations/supabase/client";
 import type { Database } from "@/integrations/supabase/types";
 import { assertPermission } from "@/lib/access";
-import { canReadPrivate, onRoleChange, whenRoleReady } from "@/lib/auth-state";
+import { onRoleChange, whenRoleReady } from "@/lib/auth-state";
 import { newId } from "@/lib/ids";
 import type { Transaction } from "@/lib/models";
 import { createStore, runOptimistic, watchTable } from "@/lib/store-kit";
@@ -59,12 +60,17 @@ function toRow(t: Partial<Transaction>): TxWrite {
 const store = createStore<Transaction[]>([], init);
 let hydrateSeq = 0;
 
+/**
+ * Whether finance rows could be loaded. "denied" means the database still
+ * refuses reads for this visitor (the public-read migration is not applied
+ * yet); pages then explain that instead of showing everyone as unpaid.
+ */
+export type FinanceReadState = "loading" | "ok" | "denied" | "error";
+const readState = createStore<FinanceReadState>("loading");
+
 async function hydrate(): Promise<void> {
   const seq = ++hydrateSeq;
-  if (!canReadPrivate(await whenRoleReady())) {
-    if (seq === hydrateSeq) store.set([]); // never keep finance data after logout
-    return;
-  }
+  await whenRoleReady(); // the session decides which policy applies
   const { data, error } = await supabase
     .from("transactions")
     .select("*")
@@ -72,9 +78,12 @@ async function hydrate(): Promise<void> {
   if (seq !== hydrateSeq) return;
   if (error) {
     console.error("tx hydrate", error);
+    store.set([]);
+    readState.set(error.code === "42501" ? "denied" : "error");
     return;
   }
   store.set((data ?? []).map(fromRow));
+  readState.set("ok");
 }
 
 function init(): void {
@@ -168,6 +177,12 @@ export async function cascadeDeleteMemberDonations(memberId: number): Promise<nu
 
 export function useTransactions(): Transaction[] {
   return store.use();
+}
+
+/** Load state of the finance rows (also starts loading them). */
+export function useFinanceReadState(): FinanceReadState {
+  store.use();
+  return readState.use();
 }
 
 /** Income / expense / balance of one event. */

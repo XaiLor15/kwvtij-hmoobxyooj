@@ -64,12 +64,12 @@ export const shortName = (name: string) =>
 // ── Tree search helpers ───────────────────────────────────────────────────────
 export function collectAncestorIds(member: Member, allMembers: readonly Member[]): Set<number> {
   const ids = new Set<number>();
-  let current = member;
-  while (current?.parent) {
-    ids.add(current.parent);
-    const next = allMembers.find((m) => m.id === current.parent);
-    if (!next || ids.has(next.id)) break;
-    current = next;
+  let current: Member | undefined = member;
+  // Walk up father by father; stop at the root or on a cycle in bad data.
+  while (current?.parent != null && !ids.has(current.parent) && current.parent !== member.id) {
+    const parentId: number = current.parent;
+    ids.add(parentId);
+    current = allMembers.find((m) => m.id === parentId);
   }
   return ids;
 }

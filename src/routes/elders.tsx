@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { PortalHeading } from "@/components/portal/portal-section";
 import { AddElderModal } from "@/components/elders/add-elder-modal";
 import { DetailPanel } from "@/components/elders/detail-panel";
 import { EditElderModal } from "@/components/elders/edit-elder-modal";
@@ -6,13 +7,17 @@ import { ElderRankRow } from "@/components/elders/elder-rank-row";
 import { PhotoModal } from "@/components/elders/photo-modal";
 import {
   Elder,
-  computeCulturalRoles,
   computeElderStats,
+  deriveInitials,
+  groupByRole,
   quickActions,
   rankElder,
 } from "@/components/elders/shared";
 import { StatCard } from "@/components/elders/stat-card";
 import { BackToHomeButton } from "@/components/enterprise/back-to-home-button";
+import { ConfirmDialog } from "@/components/enterprise/confirm-dialog";
+import { PersonAvatar } from "@/components/person-avatar";
+import { familyCounts } from "@/lib/lineage";
 import { downloadCsv } from "@/lib/csv";
 import {
   addElder as addElderStore,
@@ -67,6 +72,7 @@ function EldersPage() {
   // member record is the source for deceased status, gender and age.
   const elders = useMemo<Elder[]>(() => {
     const byId = new Map(members.map((m) => [m.id, m]));
+    const family = familyCounts(members);
     return elderRows.map((r) => {
       const m = r.memberId ? byId.get(r.memberId) : undefined;
       const status =
@@ -103,6 +109,12 @@ function EldersPage() {
         image: r.photo ?? textOf(r.image),
         contributions: stringList(r.contributions),
         honors: stringList(r.honors),
+        initials: textOf(r.initials) || deriveInitials(r.name || ""),
+        village: textOf(r.village) || m?.village || "",
+        // Family numbers come from the family tree when the elder is linked.
+        children: m ? (family.get(m.id)?.children ?? 0) : Number(r.children) || 0,
+        grandchildren: m ? (family.get(m.id)?.grandchildren ?? 0) : Number(r.grandchildren) || 0,
+        descendants: m ? (family.get(m.id)?.descendants ?? 0) : 0,
       } as Elder;
     });
   }, [elderRows, members]);
@@ -119,8 +131,12 @@ function EldersPage() {
   } | null>(null);
 
   const addElder = (e: Partial<Elder>) => addElderStore(e as Parameters<typeof addElderStore>[0]);
-  const removeElder = async (e: Elder) => {
-    if (typeof window !== "undefined" && !window.confirm(`ຢືນຢັນລຶບ "${e.name}" ?`)) return;
+  const [deletingElder, setDeletingElder] = useState<Elder | null>(null);
+  const removeElder = (e: Elder) => setDeletingElder(e);
+  const confirmRemoveElder = async () => {
+    const e = deletingElder;
+    if (!e) return;
+    setDeletingElder(null);
     setSelectedElder(null);
     const ok = await deleteElderStore(e.id);
     if (ok) toast.success("ລຶບຜູ້ອາວຸໂສສຳເລັດ");
@@ -145,7 +161,9 @@ function EldersPage() {
       (e.name || "").toLowerCase().includes(q) ||
       (e.generation || "").toLowerCase().includes(q) ||
       (e.lineage || "").toLowerCase().includes(q) ||
-      (e.province || "").toLowerCase().includes(q);
+      (e.province || "").toLowerCase().includes(q) ||
+      (e.village || "").toLowerCase().includes(q) ||
+      (e.role || "").toLowerCase().includes(q);
     const matchStatus = filterStatus === "all" || e.status === filterStatus;
     return matchSearch && matchStatus && e.active !== false;
   });
@@ -162,9 +180,7 @@ function EldersPage() {
             <h1 className="text-2xl md:text-3xl font-bold tracking-tight text-foreground">
               ຜູ້ອາວຸໂສ
             </h1>
-            <p className="text-sm text-muted-foreground mt-1">
-              ຜູ້ໃຫຍ່ ແລະ ຜູ້ມີບົດບາດສຳຄັນໃນຕະກູນ
-            </p>
+            <p className="text-sm text-muted-foreground mt-1">ຜູ້ໃຫຍ່ ແລະ ຜູ້ມີບົດບາດສຳຄັນໃນຕະກູນ</p>
           </div>
           <div className="flex flex-wrap gap-2">
             {canAddElder && (
@@ -191,8 +207,8 @@ function EldersPage() {
         </div>
 
         {/* Stats */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-          {computeElderStats(elders).map((s) => (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {computeElderStats(elders.filter((e) => e.active !== false)).map((s) => (
             <StatCard key={s.label} {...s} />
           ))}
         </div>
@@ -204,7 +220,8 @@ function EldersPage() {
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="ຄົ້ນຫາຊື່, ລຸ້ນ, ສາຍຕະກູນ..."
+              placeholder="ຄົ້ນຫາຊື່, ບົດບາດ, ລຸ້ນ, ບ້ານ..."
+              aria-label="ຄົ້ນຫາຜູ້ອາວຸໂສ"
               className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-border bg-muted text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/30"
             />
           </div>
@@ -227,6 +244,13 @@ function EldersPage() {
               >
                 {f.Icon && <f.Icon className="w-3.5 h-3.5" />}
                 {f.label}
+                <span className="tabular-nums opacity-70">
+                  {
+                    elders.filter(
+                      (e) => e.active !== false && (f.key === "all" || e.status === f.key),
+                    ).length
+                  }
+                </span>
               </button>
             ))}
           </div>
@@ -235,9 +259,8 @@ function EldersPage() {
         {/* Tabs */}
         <div className="flex gap-1 bg-muted p-1 rounded-xl w-fit">
           {[
-            { key: "grid", label: "ລາຍການ", Icon: Users },
-
-            { key: "cultural", label: "ບົດບາດວັດທະນາທຳ", Icon: Landmark },
+            { key: "grid", label: "ລາຍຊື່ຕາມລຸ້ນ", Icon: Users },
+            { key: "cultural", label: "ຕາມບົດບາດ", Icon: Landmark },
           ].map((tab) => (
             <button
               key={tab.key}
@@ -250,7 +273,7 @@ function EldersPage() {
               ].join(" ")}
             >
               <tab.Icon className="w-4 h-4" />
-              <span className="hidden sm:inline">{tab.label}</span>
+              <span>{tab.label}</span>
             </button>
           ))}
         </div>
@@ -258,9 +281,17 @@ function EldersPage() {
         {/* Tab: Grid — ranked by seniority (earliest generation, then earliest birth year, first) */}
         {activeTab === "grid" && (
           <div className="space-y-4">
-            <p className="text-sm text-muted-foreground">
-              ພົບ <strong className="text-foreground">{filtered.length}</strong> ລາຍການ
-            </p>
+            <PortalHeading
+              flush
+              title={
+                <span className="inline-flex items-center gap-2">
+                  ລາຍຊື່ຜູ້ອາວຸໂສ{" "}
+                  <span className="ml-2 rounded bg-primary-foreground/20 px-1.5 py-0.5 align-middle text-xs font-semibold tabular-nums">
+                    {filtered.length}
+                  </span>
+                </span>
+              }
+            />
             {filtered.length === 0 ? (
               <div className="rounded-xl border bg-card shadow-sm py-16 text-center">
                 <X className="w-10 h-10 text-muted-foreground mx-auto mb-3" />
@@ -269,6 +300,7 @@ function EldersPage() {
             ) : (
               (() => {
                 const ranked = [...filtered].sort((a, b) => rankElder(a) - rankElder(b));
+                const topLiving = ranked.find((e) => e.status !== "deceased");
                 return (
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                     {ranked.map((elder, idx) => {
@@ -284,6 +316,7 @@ function EldersPage() {
                           <ElderRankRow
                             elder={elder}
                             rank={idx + 1}
+                            isTop={elder === topLiving}
                             onClick={() => setSelectedElder(elder)}
                             onViewMember={viewMember}
                             onEdit={canEditElder ? (e) => setEditing(e) : undefined}
@@ -299,24 +332,57 @@ function EldersPage() {
           </div>
         )}
 
-        {/* Tab: Cultural Roles */}
+        {/* Tab: by recorded role (real data; nothing estimated) */}
         {activeTab === "cultural" && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {computeCulturalRoles(elders).map((role, idx) => (
-              <div
-                key={idx}
-                className="rounded-xl border bg-card shadow-sm p-6 hover:-translate-y-1 hover:shadow-md transition-all duration-200 cursor-default"
-              >
-                <div className="w-12 h-12 rounded-2xl bg-primary/10 flex items-center justify-center mb-4">
-                  <role.Icon className="w-6 h-6 text-primary" />
-                </div>
-                <div className="text-base font-bold text-foreground mb-2">{role.title}</div>
-                <p className="text-sm text-muted-foreground leading-relaxed mb-4">{role.desc}</p>
-                <span className="inline-block text-xs font-bold bg-primary/10 text-primary px-3 py-1 rounded-full">
-                  {role.count} ທ່ານ
-                </span>
+          <div className="space-y-3">
+            <p className="text-sm text-muted-foreground">
+              ຈັດກຸ່ມຕາມບົດບາດທີ່ບັນທຶກໄວ້ຂອງແຕ່ລະທ່ານ. ແກ້ໄຂບົດບາດໄດ້ໃນຂໍ້ມູນຜູ້ອາວຸໂສ.
+            </p>
+            {filtered.length === 0 ? (
+              <div className="rounded-xl border bg-card py-16 text-center text-muted-foreground shadow-sm">
+                ບໍ່ພົບຜົນການຄົ້ນຫາ
               </div>
-            ))}
+            ) : (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {groupByRole(filtered).map(([role, list]) => (
+                  <div key={role} className="rounded-xl border bg-card p-5 shadow-sm">
+                    <div className="mb-3 flex items-center justify-between gap-2">
+                      <p className="font-bold text-foreground">{role}</p>
+                      <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-bold text-primary">
+                        {list.length} ທ່ານ
+                      </span>
+                    </div>
+                    <ul className="space-y-2">
+                      {list.map((e) => (
+                        <li key={e.id}>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedElder(e)}
+                            className="flex w-full items-center gap-2.5 rounded-lg p-1.5 text-left hover:bg-muted"
+                          >
+                            <PersonAvatar
+                              name={e.name}
+                              photo={e.image || e.photo}
+                              initials={e.initials}
+                              className="h-8 w-8 rounded-lg text-xs"
+                              muted={e.status === "deceased"}
+                            />
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-sm font-medium">{e.name}</span>
+                              <span className="block truncate text-[11px] text-muted-foreground">
+                                {[e.generation, e.status === "deceased" ? "ລ່ວງລັບ" : ""]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </span>
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -379,6 +445,18 @@ function EldersPage() {
           }}
         />
       )}
+
+      <ConfirmDialog
+        open={!!deletingElder}
+        onOpenChange={(v) => {
+          if (!v) setDeletingElder(null);
+        }}
+        title="ຢືນຢັນລຶບຜູ້ອາວຸໂສ"
+        description={deletingElder ? `ຕ້ອງການລຶບ "${deletingElder.name}" ອອກຈາກລາຍຊື່ຜູ້ອາວຸໂສແທ້ບໍ?` : ""}
+        confirmLabel="ລຶບ"
+        destructive
+        onConfirm={confirmRemoveElder}
+      />
 
       {/* Photo modal — upload or gallery view */}
       {photoModal && (

@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { BackToHomeButton } from "@/components/enterprise/back-to-home-button";
-import { EmptyState, MemberAvatar, StatusBadge } from "@/components/members/badges";
+import { EmptyState, MemberAvatar } from "@/components/members/badges";
 import { DetailSheet } from "@/components/members/detail-sheet";
-import { MemberCard } from "@/components/members/member-card";
 import { AddMemberModal, EditMemberModal } from "@/components/members/member-forms";
-import { TreeNode } from "@/components/members/tree";
+import { FamilyTree } from "@/components/members/tree";
+import { MembersTable } from "@/components/members/members-table";
 import { buildMemberStats, getTreeSearchSets } from "@/components/members/utils";
 import {
   AlertDialog,
@@ -16,9 +16,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -37,20 +36,9 @@ import {
 } from "@/lib/members-data";
 import { usePermissions } from "@/lib/permissions";
 import type { Member, MemberInput } from "@/lib/models";
-import { BRANCHES, matchesSearchTokens } from "@/lib/utils";
+import { matchesSearchTokens } from "@/lib/utils";
 import { createFileRoute } from "@tanstack/react-router";
-import {
-  ChevronRight,
-  Download,
-  Filter,
-  List,
-  Network,
-  Pencil,
-  Plus,
-  Search,
-  Trash2,
-  X,
-} from "lucide-react";
+import { ChevronRight, Download, Filter, List, Network, Plus, Search, X } from "lucide-react";
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/members")({
@@ -203,9 +191,7 @@ function MembersPage() {
           <h1 className="text-2xl md:text-3xl font-bold tracking-tight text-foreground">
             ສະມາຊິກຕະກູນ
           </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            ຄົ້ນຫາ, ຈັດການ ແລະ ເບິ່ງສາຍຕະກູນຂອງສະມາຊິກ
-          </p>
+          <p className="text-sm text-muted-foreground mt-1">ຄົ້ນຫາ, ຈັດການ ແລະ ເບິ່ງສາຍຕະກູນຂອງສະມາຊິກ</p>
         </div>
         <div className="flex gap-2 flex-wrap">
           {canAdd && (
@@ -441,195 +427,25 @@ function MembersPage() {
 
       {/* ── TREE VIEW ── */}
       {viewMode === "tree" && (
-        <Card className="rounded-xl border bg-card shadow-sm">
-          <CardHeader className="flex flex-row items-center gap-2 pb-3 pt-4 px-5 border-b border-border space-y-0">
-            <Network className="h-4 w-4 text-emerald-600" />
-            <span className="text-sm font-semibold text-foreground">ສາຍຕະກູນ</span>
-            {treeSearching && (
-              <Badge variant="secondary" className="ml-2 text-[10px]">
-                ພົບ {matchedIds.size} ຄົນ
-              </Badge>
-            )}
-            <div className="ml-auto flex gap-2">
-              {BRANCHES.map((b) => {
-                const roots = members.filter((m) => !m.parent && m.branch === b);
-                const hasVisible = roots.some((r) => visibleIds.has(r.id));
-                if (treeSearching && !hasVisible) return null;
-                return (
-                  <Badge
-                    key={b}
-                    variant="outline"
-                    className="text-[10px] text-emerald-600 border-emerald-200"
-                  >
-                    {b.split(" (")[0]}
-                  </Badge>
-                );
-              })}
-            </div>
-          </CardHeader>
-          <CardContent className="p-4 overflow-x-auto">
-            <div className="flex flex-col gap-5 min-w-[320px]">
-              {BRANCHES.map((branch) => {
-                const roots = members.filter((m) => !m.parent && m.branch === branch);
-                const visibleRoots = roots.filter((r) => visibleIds.has(r.id));
-                if (visibleRoots.length === 0) return null;
-                return (
-                  <div key={branch}>
-                    <p className="text-[10px] uppercase tracking-widest text-muted-foreground mb-2">
-                      {branch}
-                    </p>
-                    <div className="flex flex-col gap-2">
-                      {visibleRoots.map((root) => (
-                        <TreeNode
-                          key={root.id}
-                          member={root}
-                          allMembers={members}
-                          depth={0}
-                          onSelect={setSelected}
-                          visibleIds={visibleIds}
-                          matchedIds={matchedIds}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* ── GRID VIEW ── */}
-      {viewMode === "grid" && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-          {filtered.map((m) => (
-            <MemberCard
-              key={m.id}
-              member={m}
-              onSelect={setSelected}
-              onEdit={canEditMember ? openEdit : undefined}
-            />
-          ))}
-          {filtered.length === 0 && (
-            <EmptyState onAdd={canAdd ? () => setShowAdd(true) : undefined} />
-          )}
-        </div>
+        <FamilyTree
+          members={members}
+          onSelect={setSelected}
+          visibleIds={visibleIds}
+          matchedIds={matchedIds}
+          searching={treeSearching}
+        />
       )}
 
       {/* ── TABLE VIEW ── */}
       {viewMode === "table" && (
-        <Card className="rounded-2xl border bg-card shadow-sm overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm min-w-[640px]">
-              <thead className="bg-gradient-to-r from-emerald-50 to-teal-50/50">
-                <tr className="border-b border-border">
-                  {["ສະມາຊິກ", "ເພດ", "ອາຍຸ", "Phaj", "ຕຳແໜ່ງ", "ທີ່ຢູ່", "ສະຖານະ", ""].map((h) => (
-                    <th
-                      key={h}
-                      className="text-left text-[11px] font-bold text-emerald-700 uppercase tracking-wide px-4 py-3.5 whitespace-nowrap"
-                    >
-                      {h}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/60">
-                {filtered.map((m) => {
-                  const addr =
-                    m.address ||
-                    [m.village, m.province].filter((p) => p && p !== "-").join(", ") ||
-                    "-";
-                  return (
-                    <tr
-                      key={m.id}
-                      onClick={() => setSelected(m)}
-                      className="cursor-pointer hover:bg-emerald-50/50 transition-colors group"
-                    >
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-3">
-                          <MemberAvatar
-                            member={m}
-                            className="h-9 w-9 shrink-0 ring-2 ring-transparent group-hover:ring-emerald-200 transition"
-                          />
-                          <div className="min-w-0">
-                            <p
-                              className={`text-sm font-semibold truncate ${m.status === "deceased" ? "text-muted-foreground" : "text-foreground"}`}
-                            >
-                              {m.name}
-                            </p>
-                            {m.nickname && (
-                              <p className="text-[10px] text-muted-foreground truncate">
-                                @{m.nickname}
-                              </p>
-                            )}
-                          </div>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 text-xs text-muted-foreground whitespace-nowrap">
-                        {m.gender === "M" ? "♂ ຊາຍ" : "♀ ຍິງ"}
-                      </td>
-                      <td className="px-4 py-3 text-xs font-medium text-foreground">
-                        {m.age || "-"}
-                      </td>
-                      <td className="px-4 py-3">
-                        <Badge
-                          variant="outline"
-                          className="text-[10px] text-emerald-600 border-emerald-200 bg-emerald-50/50"
-                        >
-                          Phaj {m.gen}
-                        </Badge>
-                      </td>
-                      <td className="px-4 py-3 text-xs text-foreground/80 whitespace-nowrap max-w-[180px] truncate">
-                        {m.role}
-                      </td>
-                      <td className="px-4 py-3 text-xs text-muted-foreground max-w-[200px] truncate">
-                        {addr}
-                      </td>
-                      <td className="px-4 py-3">
-                        <StatusBadge status={m.status} />
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <div className="inline-flex items-center gap-1">
-                          {canEditMember && (
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openEdit(m);
-                              }}
-                              className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-muted-foreground hover:bg-emerald-100 hover:text-emerald-700 transition"
-                              aria-label="ແກ້ໄຂ"
-                              title="ແກ້ໄຂ"
-                            >
-                              <Pencil className="h-3.5 w-3.5" />
-                            </button>
-                          )}
-                          {canDeleteMember && (
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setDeletingMember(m);
-                              }}
-                              className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-muted-foreground hover:bg-rose-100 hover:text-rose-700 transition"
-                              aria-label="ລຶບ"
-                              title="ລຶບ"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-            {filtered.length === 0 && (
-              <div className="py-10">
-                <EmptyState onAdd={canAdd ? () => setShowAdd(true) : undefined} />
-              </div>
-            )}
-          </div>
-        </Card>
+        <MembersTable
+          members={filtered}
+          allMembers={members}
+          onSelect={setSelected}
+          onEdit={canEditMember ? openEdit : undefined}
+          onDelete={canDeleteMember ? setDeletingMember : undefined}
+          empty={<EmptyState onAdd={canAdd ? () => setShowAdd(true) : undefined} />}
+        />
       )}
 
       {/* Detail Sheet */}

@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { PortalHeading } from "@/components/portal/portal-section";
 import { BackToHomeButton } from "@/components/enterprise/back-to-home-button";
 import { ConfirmDialog } from "@/components/enterprise/confirm-dialog";
 import { AddLeaderModal } from "@/components/leadership/add-leader-modal";
@@ -23,6 +24,7 @@ import {
   updateLeader as updateLeaderStore,
   useLeaders,
 } from "@/lib/leadership-store";
+import { useMembers } from "@/lib/members-data";
 import { usePermissions } from "@/lib/permissions";
 import { stringList, textOf } from "@/lib/utils";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
@@ -52,35 +54,40 @@ function LeadershipPage() {
   };
   const [search, setSearch] = useState("");
   const [filterStatus, setFilterStatus] = useState<string>("all");
-  const [activeTab, setActiveTab] = useState<"grid">("grid");
   const [selectedLeader, setSelectedLeader] = useState<Leader | null>(null);
 
   // Single source of truth: the leadership table in the database (realtime).
   const rows = useLeaders();
-  const leaders = useMemo<Leader[]>(
-    () =>
-      rows.map(
-        (r) =>
-          ({
-            ...(r as unknown as Leader),
-            id: r.id,
-            name: r.name,
-            position: r.position,
-            memberId: r.memberId,
-            branch: r.branch,
-            active: r.active,
-            lineage: textOf(r.lineage) || r.branch || "",
-            image: r.photo ?? textOf(r.image),
-            status: (textOf(r.status) || "active") as Leader["status"],
-            department: r.department ?? "",
-            bio: r.bio ?? "",
-            achievements: stringList(r.achievements),
-            initials: textOf(r.initials) || deriveInitials(r.name || ""),
-            color: textOf(r.color) || PALETTE[Number(r.id) % PALETTE.length],
-          }) as Leader,
-      ),
-    [rows],
-  );
+  const members = useMembers();
+  const leaders = useMemo<Leader[]>(() => {
+    const byId = new Map(members.map((m) => [m.id, m]));
+    return rows.map((r) => {
+      const m = r.memberId ? byId.get(r.memberId) : undefined;
+      return {
+        ...(r as unknown as Leader),
+        id: r.id,
+        name: r.name,
+        position: r.position,
+        memberId: r.memberId,
+        branch: r.branch,
+        active: r.active,
+        lineage: textOf(r.lineage) || r.branch || "",
+        image: r.photo ?? textOf(r.image),
+        status: (textOf(r.status) || "active") as Leader["status"],
+        department: r.department ?? "",
+        bio: r.bio ?? "",
+        achievements: stringList(r.achievements),
+        initials: textOf(r.initials) || deriveInitials(r.name || ""),
+        color: textOf(r.color) || PALETTE[Number(r.id) % PALETTE.length],
+        generation: textOf(r.generation),
+        startYear: Number(r.startYear) || 0,
+        endYear: Number(r.endYear) || undefined,
+        memberGen: m?.gen,
+        memberAge: m?.age,
+        village: m?.village || "",
+      } as Leader;
+    });
+  }, [rows, members]);
 
   const [showAdd, setShowAdd] = useState(false);
   const [editing, setEditing] = useState<Leader | null>(null);
@@ -116,13 +123,12 @@ function LeadershipPage() {
       !q ||
       (l.name || "").toLowerCase().includes(q) ||
       (l.position || "").toLowerCase().includes(q) ||
-      (l.department || "").toLowerCase().includes(q);
+      (l.department || "").toLowerCase().includes(q) ||
+      (l.lineage || "").toLowerCase().includes(q);
     const matchStatus = filterStatus === "all" || l.status === filterStatus;
     const matchActive = showInactive || l.active !== false;
     return matchSearch && matchStatus && matchActive;
   });
-
-  const tabs = [{ key: "grid", label: "ລາຍການ", Icon: Users }] as const;
 
   const quickActions = [
     { Icon: UserPlus, label: "ເພີ່ມຜູ້ນຳ" },
@@ -177,8 +183,8 @@ function LeadershipPage() {
         </div>
 
         {/* Stats */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-          {computeLeadershipStats(leaders).map((s) => (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {computeLeadershipStats(leaders.filter((l) => l.active !== false)).map((s) => (
             <StatCard key={s.label} {...s} />
           ))}
         </div>
@@ -190,7 +196,8 @@ function LeadershipPage() {
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="ຄົ້ນຫາຊື່, ຕຳແໜ່ງ, ພາກສ່ວນ..."
+              placeholder="ຄົ້ນຫາຊື່, ຕຳແໜ່ງ, ພາກສ່ວນ, ສາຍ..."
+              aria-label="ຄົ້ນຫາຄະນະນຳ"
               className="w-full pl-9 pr-3 py-2 rounded-lg border border-border bg-background text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/30"
             />
           </div>
@@ -212,6 +219,14 @@ function LeadershipPage() {
                     : s === "advisor"
                       ? "ທີ່ປຶກສາ"
                       : "ອະດີດ"}
+                <span className="ml-1.5 tabular-nums opacity-70">
+                  {
+                    leaders.filter(
+                      (l) =>
+                        (showInactive || l.active !== false) && (s === "all" || l.status === s),
+                    ).length
+                  }
+                </span>
               </button>
             ))}
             {canEditLeader && (
@@ -229,25 +244,8 @@ function LeadershipPage() {
           </div>
         </div>
 
-        {/* Tabs */}
-        <div className="flex gap-1 bg-muted p-1 rounded-xl w-fit">
-          {tabs.map(({ key, label, Icon }) => (
-            <button
-              key={key}
-              onClick={() => setActiveTab(key as typeof activeTab)}
-              className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
-                activeTab === key
-                  ? "bg-background text-primary shadow-sm"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <Icon className="w-4 h-4" /> {label}
-            </button>
-          ))}
-        </div>
-
         {/* Tab: Grid — ranked by leadership priority (position hierarchy, then advisors, then former) */}
-        {activeTab === "grid" && (
+        {
           <div className="space-y-4">
             <p className="text-sm text-muted-foreground">
               ພົບ <strong className="text-foreground">{filtered.length}</strong> ລາຍການ
@@ -260,44 +258,56 @@ function LeadershipPage() {
             ) : (
               (() => {
                 const ranked = [...filtered].sort((a, b) => rankLeader(a) - rankLeader(b));
-                const [hero, ...rest] = ranked;
+                // Only a serving leader is shown as the current head.
+                const hero = ranked[0]?.status === "active" ? ranked[0] : null;
+                const rest = hero ? ranked.slice(1) : ranked;
                 return (
                   <div className="space-y-6">
-                    <LeaderHeroCard
-                      leader={hero}
-                      onClick={() => setSelectedLeader(hero)}
-                      onViewMember={viewMember}
-                    />
-                    <div className="space-y-3">
-                      {rest.map((leader, idx) => {
-                        const prevStatus = idx === 0 ? hero.status : rest[idx - 1].status;
-                        const showDivider = leader.status !== prevStatus;
-                        const meta = LEADER_SECTION_META[leader.status];
-                        return (
-                          <div key={leader.id}>
-                            {showDivider && (
-                              <div className="flex items-center gap-2 text-xs font-bold text-muted-foreground uppercase tracking-wider mb-3 mt-2">
-                                <meta.Icon className="w-3.5 h-3.5 text-primary" /> {meta.label}
-                              </div>
-                            )}
+                    {hero && (
+                      <LeaderHeroCard
+                        leader={hero}
+                        onClick={() => setSelectedLeader(hero)}
+                        onViewMember={viewMember}
+                      />
+                    )}
+                    {(["active", "advisor", "former"] as const).map((status) => {
+                      const group = rest.filter((l) => l.status === status);
+                      if (!group.length) return null;
+                      const meta = LEADER_SECTION_META[status];
+                      return (
+                        <section key={status} className="space-y-3">
+                          <PortalHeading
+                            flush
+                            title={
+                              <span className="inline-flex items-center gap-2">
+                                <meta.Icon className="h-4 w-4" /> {meta.label}
+                                <span className="ml-2 rounded bg-primary-foreground/20 px-1.5 py-0.5 align-middle text-xs font-semibold tabular-nums">
+                                  {group.length + (hero && status === "active" ? 1 : 0)}
+                                </span>
+                              </span>
+                            }
+                          />
+                          <div className="h-1" />
+                          {group.map((leader) => (
                             <LeaderRankRow
+                              key={leader.id}
                               leader={leader}
-                              rank={idx + 2}
+                              rank={ranked.indexOf(leader) + 1}
                               onClick={() => setSelectedLeader(leader)}
                               onViewMember={viewMember}
                               onEdit={canEditLeader ? (l) => setEditing(l) : undefined}
                               onDelete={canDeleteLeader ? (l) => requestRemoveLeader(l) : undefined}
                             />
-                          </div>
-                        );
-                      })}
-                    </div>
+                          ))}
+                        </section>
+                      );
+                    })}
                   </div>
                 );
               })()
             )}
           </div>
-        )}
+        }
 
         {/* Quick Actions — hidden for visitors (view-only role) */}
         {perms.canShowQuickActions() && (
@@ -377,9 +387,7 @@ function LeadershipPage() {
           if (!v) setDeletingLeader(null);
         }}
         title="ຢືນຢັນລຶບຄະນະນຳ"
-        description={
-          deletingLeader ? `ຕ້ອງການລຶບ "${deletingLeader.name}" ອອກຈາກລາຍຊື່ຄະນະນຳແທ້ບໍ?` : ""
-        }
+        description={deletingLeader ? `ຕ້ອງການລຶບ "${deletingLeader.name}" ອອກຈາກລາຍຊື່ຄະນະນຳແທ້ບໍ?` : ""}
         confirmLabel="ລຶບ"
         destructive
         onConfirm={confirmRemoveLeader}

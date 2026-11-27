@@ -16,6 +16,7 @@ export const Route = createFileRoute("/news")({
   component: NewsPage,
 });
 
+import { PortalHeading } from "@/components/portal/portal-section";
 import { useState, useRef, useEffect } from "react";
 import {
   Pin,
@@ -79,6 +80,19 @@ import {
 import { usePermissions } from "@/lib/permissions";
 import type { NewsItem } from "@/lib/models";
 import type { LucideIcon } from "lucide-react";
+import { Clock, Sparkles } from "lucide-react";
+import { daysFromToday, formatLaoDate, relativeDay } from "@/lib/dates";
+
+/** News published in the last 7 days counts as new. */
+const isNew = (n: NewsItem) => {
+  const d = daysFromToday(n.date);
+  return d != null && d <= 0 && d > -7;
+};
+/** Rough reading time: ~200 words a minute, at least 1. */
+const readMinutes = (n: NewsItem) =>
+  Math.max(1, Math.round(`${n.summary} ${n.content}`.trim().split(/\s+/).length / 200));
+/** Only show stored images that are real URLs. */
+const imageUrl = (n: NewsItem) => (n.image && /^https?:\/\//.test(n.image) ? n.image : null);
 import { useMedia, addMedia, removeMedia } from "@/lib/media-store";
 import { useNewsComments, addComment as saveComment, deleteComment } from "@/lib/comments-store";
 
@@ -140,15 +154,24 @@ function NewsCard({
       className="group cursor-pointer rounded-xl border bg-card shadow-sm hover:shadow-md transition-all duration-200 hover:-translate-y-1 overflow-hidden flex flex-col"
       onClick={() => onClick(news)}
     >
-      {/* Coloured header strip */}
+      {/* Image, or a coloured header strip */}
       <div
-        className={`h-28 flex items-center justify-center relative ${
+        className={`h-32 flex items-center justify-center relative overflow-hidden ${
           catStyle[news.category]
             ? catStyle[news.category].badge.replace("text-", "bg-").split(" ")[0]
             : "bg-muted"
         } bg-opacity-30`}
       >
+        {imageUrl(news) && (
+          <img
+            src={imageUrl(news)!}
+            alt=""
+            loading="lazy"
+            className="absolute inset-0 h-full w-full object-cover"
+          />
+        )}
         {(() => {
+          if (imageUrl(news)) return null;
           const s = catStyle[news.category];
           if (!s) return <Newspaper className="h-10 w-10 text-muted-foreground/20" />;
           const Icon = s.icon;
@@ -157,6 +180,11 @@ function NewsCard({
         {/* overlay badges */}
         <div className="absolute top-2 left-2 flex gap-1.5 flex-wrap">
           <CategoryBadge cat={news.category} />
+          {isNew(news) && (
+            <span className="inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary px-2 py-0.5 text-xs font-semibold text-primary-foreground">
+              <Sparkles className="h-3 w-3" /> ໃໝ່
+            </span>
+          )}
           {news.pinned && (
             <span className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">
               <Pin className="h-3 w-3" /> ປັກໝຸດ
@@ -168,7 +196,7 @@ function NewsCard({
             </span>
           )}
         </div>
-        <div className="absolute bottom-2 right-2 flex gap-3 text-xs text-muted-foreground">
+        <div className="absolute bottom-2 right-2 flex gap-3 rounded-md bg-background/80 px-2 py-0.5 text-xs text-muted-foreground backdrop-blur">
           <span className="flex items-center gap-1">
             <Eye className="h-3 w-3" /> {news.views}
           </span>
@@ -197,10 +225,15 @@ function NewsCard({
         </div>
         <Separator />
         <div className="flex items-center justify-between">
-          <div>
-            <p className="text-xs font-semibold text-foreground">{news.author}</p>
-            <p className="text-[10px] text-muted-foreground flex items-center gap-1 mt-0.5">
-              <Calendar className="h-2.5 w-2.5" /> {news.date}
+          <div className="min-w-0">
+            <p className="truncate text-xs font-semibold text-foreground">{news.author}</p>
+            <p
+              className="mt-0.5 flex items-center gap-1 text-[11px] text-muted-foreground"
+              title={formatLaoDate(news.date)}
+            >
+              <Calendar className="h-3 w-3" /> {relativeDay(news.date) || news.date}
+              <span aria-hidden>·</span>
+              <Clock className="h-3 w-3" /> {readMinutes(news)} ນາທີ
             </p>
           </div>
           <div className="flex gap-1.5">
@@ -430,54 +463,46 @@ function NewsPage() {
   const pinned = newsList.filter((n) => n.pinned);
   const featured = newsList.find((n) => n.featured);
 
+  // Drafts are not stored separately, so the stats only count what exists.
   const totalNews = newsList.length;
-  const publishedNews = newsList.filter((n) => !n.draft).length;
-  const draftNews = newsList.filter((n) => n.draft).length;
+  const newThisMonth = newsList.filter((n) =>
+    String(n.date).startsWith(new Date().toISOString().slice(0, 7)),
+  ).length;
   const pinnedCount = newsList.filter((n) => n.pinned).length;
+  const urgentCount = newsList.filter((n) => n.urgent).length;
   const totalViews = newsList.reduce((s, n) => s + (Number(n.views) || 0), 0);
-  const categoriesCount = new Set(newsList.map((n) => n.category).filter(Boolean)).size;
+  const totalComments = newsList.reduce((s, n) => s + (Number(n.comments) || 0), 0);
+  const latest = [...newsList].sort((a, b) => String(b.date).localeCompare(String(a.date)))[0];
+  const categoryCount = (c: string) =>
+    c === "ທັງໝົດ" ? newsList.length : newsList.filter((n) => n.category === c).length;
   const stats = [
     {
       icon: Newspaper,
       label: "ຂ່າວທັງໝົດ",
       value: String(totalNews),
-      sub: "ລາຍການ",
+      sub: latest ? `ລ່າສຸດ ${relativeDay(latest.date) || latest.date}` : "ຍັງບໍ່ມີ",
       color: "text-emerald-600 bg-emerald-50",
     },
     {
-      icon: Star,
-      label: "ເຜີຍແຜ່ແລ້ວ",
-      value: String(publishedNews),
+      icon: Sparkles,
+      label: "ໃໝ່ເດືອນນີ້",
+      value: String(newThisMonth),
       sub: "ຂ່າວ",
       color: "text-sky-600 bg-sky-50",
-    },
-    {
-      icon: Pencil,
-      label: "ສະບັບຮ່າງ",
-      value: String(draftNews),
-      sub: "ຮ່າງ",
-      color: "text-slate-600 bg-slate-100",
     },
     {
       icon: Pin,
       label: "ປະກາດສຳຄັນ",
       value: String(pinnedCount),
-      sub: "ປັກໝຸດ",
+      sub: urgentCount ? `${urgentCount} ດ່ວນ` : "ປັກໝຸດ",
       color: "text-amber-600 bg-amber-50",
     },
     {
       icon: Eye,
-      label: "ຜູ້ອ່ານ",
-      value: totalViews ? totalViews.toLocaleString() : "0",
-      sub: "ທັງໝົດ",
+      label: "ຍອດອ່ານ",
+      value: totalViews.toLocaleString("en-US"),
+      sub: `${totalComments.toLocaleString("en-US")} ຄຳເຫັນ`,
       color: "text-orange-600 bg-orange-50",
-    },
-    {
-      icon: Megaphone,
-      label: "ໝວດຂ່າວ",
-      value: String(categoriesCount),
-      sub: "ໝວດ",
-      color: "text-violet-600 bg-violet-50",
     },
   ];
 
@@ -502,7 +527,7 @@ function NewsPage() {
       </div>
 
       {/* ── Stats ── */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {stats.map((s) => {
           const Icon = s.icon;
           return (
@@ -518,7 +543,7 @@ function NewsPage() {
                 </div>
                 <p className="text-xs text-muted-foreground mb-0.5">{s.label}</p>
                 <p className="text-2xl font-extrabold text-foreground">{s.value}</p>
-                <p className="text-[10px] text-muted-foreground">{s.sub}</p>
+                <p className="truncate text-[11px] text-muted-foreground">{s.sub}</p>
               </CardContent>
             </Card>
           );
@@ -527,14 +552,15 @@ function NewsPage() {
 
       {/* ── Pinned Announcements ── */}
       {pinned.length > 0 && (
-        <div className="space-y-3">
-          <div className="flex items-center gap-2">
-            <Pin className="h-4 w-4 text-amber-500" />
-            <h3 className="text-sm font-bold uppercase tracking-widest text-amber-600">
-              ປະກາດສຳຄັນ
-            </h3>
-            <Separator className="flex-1" />
-          </div>
+        <div className="space-y-4">
+          <PortalHeading
+            flush
+            title={
+              <span className="inline-flex items-center gap-2">
+                <Pin className="h-4 w-4" /> ປະກາດສຳຄັນ
+              </span>
+            }
+          />
           <div className="flex flex-col gap-2">
             {pinned.map((n) => (
               <Card
@@ -561,13 +587,11 @@ function NewsPage() {
                       <CategoryBadge cat={n.category} />
                     </div>
                     <p className="text-sm font-bold text-foreground truncate">{n.title}</p>
-                    <p className="text-xs text-muted-foreground line-clamp-1 mt-0.5">
-                      {n.summary.substring(0, 80)}...
-                    </p>
+                    <p className="text-xs text-muted-foreground line-clamp-1 mt-0.5">{n.summary}</p>
                   </div>
                   <div className="text-right shrink-0 flex flex-col items-end gap-1.5">
                     <span className="text-xs text-muted-foreground flex items-center gap-1">
-                      <Calendar className="h-3 w-3" /> {n.date}
+                      <Calendar className="h-3 w-3" /> {relativeDay(n.date) || n.date}
                     </span>
                     <span className="text-xs text-muted-foreground flex items-center gap-1">
                       <Eye className="h-3 w-3" /> {n.views}
@@ -613,7 +637,8 @@ function NewsPage() {
                   <div>
                     <p className="text-sm font-semibold text-primary">{featured.author}</p>
                     <p className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
-                      <Calendar className="h-3 w-3" /> {featured.date}
+                      <Calendar className="h-3 w-3" /> {formatLaoDate(featured.date)} ·{" "}
+                      {readMinutes(featured)} ນາທີອ່ານ
                     </p>
                   </div>
                   <div className="flex gap-4 text-sm text-muted-foreground">
@@ -642,7 +667,8 @@ function NewsPage() {
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="ຄົ້ນຫາຂ່າວ..."
+              placeholder="ຄົ້ນຫາຫົວຂໍ້, ຜູ້ຂຽນ, #ແທັກ..."
+              aria-label="ຄົ້ນຫາຂ່າວ"
               className="pl-8 h-9 text-sm"
             />
           </div>
@@ -650,7 +676,7 @@ function NewsPage() {
             {(
               [
                 ["latest", "ໃໝ່ສຸດ"],
-                ["views", "ຍອດວ່ວ"],
+                ["views", "ຍອດອ່ານ"],
                 ["comments", "ຄຳເຫັນ"],
               ] as const
             ).map(([val, label]) => (
@@ -674,14 +700,27 @@ function NewsPage() {
               variant={activeCategory === c ? "default" : "ghost"}
               className="h-7 rounded-full text-xs px-3"
               onClick={() => setActiveCategory(c)}
+              disabled={c !== "ທັງໝົດ" && categoryCount(c) === 0}
             >
               {c}
+              <span className="ml-1 tabular-nums opacity-70">{categoryCount(c)}</span>
             </Button>
           ))}
         </div>
       </div>
 
       {/* ── News Grid ── */}
+      <PortalHeading
+        flush
+        title={
+          <span className="inline-flex items-center gap-2">
+            ຂ່າວທັງໝົດ{" "}
+            <span className="ml-2 rounded bg-primary-foreground/20 px-1.5 py-0.5 align-middle text-xs font-semibold tabular-nums">
+              {filtered.length}
+            </span>
+          </span>
+        }
+      />
       {filtered.length > 0 ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {filtered.map((n) => (
@@ -700,8 +739,22 @@ function NewsPage() {
       ) : (
         <div className="flex flex-col items-center justify-center py-24 gap-4 text-center">
           <Newspaper className="h-16 w-16 text-muted-foreground/20" />
-          <p className="text-muted-foreground text-base">ຍັງບໍ່ມີຂ່າວ</p>
-          {canWriteNews && (
+          <p className="text-muted-foreground text-base">
+            {newsList.length === 0 ? "ຍັງບໍ່ມີຂ່າວ" : "ບໍ່ພົບຂ່າວທີ່ກົງກັບການຄົ້ນຫາ ຫຼື ໝວດ"}
+          </p>
+          {newsList.length > 0 && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setSearch("");
+                setActiveCategory("ທັງໝົດ");
+              }}
+            >
+              ລ້າງຕົວກອງ
+            </Button>
+          )}
+          {newsList.length === 0 && canWriteNews && (
             <Button onClick={openCreateNews} className="gap-2">
               <Plus className="h-4 w-4" /> ສ້າງຂ່າວທຳອິດ
             </Button>
@@ -808,9 +861,7 @@ function NewsPage() {
                   </TabsContent>
 
                   <TabsContent value="related" className="mt-0 space-y-3">
-                    <p className="text-sm font-semibold text-foreground">
-                      ຂ່າວ ແລະ ກິດຈະກຳທີ່ກ່ຽວຂ້ອງ
-                    </p>
+                    <p className="text-sm font-semibold text-foreground">ຂ່າວ ແລະ ກິດຈະກຳທີ່ກ່ຽວຂ້ອງ</p>
                     {newsList
                       .filter((n) => n.id !== selectedNews.id)
                       .slice(0, 3)
@@ -889,9 +940,7 @@ function NewsPage() {
                       </div>
                     )}
                     {comments.length === 0 && (
-                      <p className="py-6 text-center text-sm text-muted-foreground">
-                        ຍັງບໍ່ມີຄຳເຫັນ
-                      </p>
+                      <p className="py-6 text-center text-sm text-muted-foreground">ຍັງບໍ່ມີຄຳເຫັນ</p>
                     )}
                     {comments.map((c) => (
                       <div key={c.id} className="flex gap-3 py-3 border-b last:border-0">
@@ -978,9 +1027,7 @@ function NewsPage() {
                     ) : (
                       <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed py-12 text-center">
                         <Image className="h-10 w-10 text-muted-foreground/30" />
-                        <p className="text-sm text-muted-foreground">
-                          ຍັງບໍ່ມີຮູບພາບ — ກົດອັບໂຫລດເພື່ອເພີ່ມ
-                        </p>
+                        <p className="text-sm text-muted-foreground">ຍັງບໍ່ມີຮູບພາບ — ກົດອັບໂຫລດເພື່ອເພີ່ມ</p>
                       </div>
                     )}
                   </TabsContent>
@@ -1060,9 +1107,7 @@ function NewsPage() {
                     ) : (
                       <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed py-12 text-center">
                         <Play className="h-10 w-10 text-muted-foreground/30" />
-                        <p className="text-sm text-muted-foreground">
-                          ຍັງບໍ່ມີວິດີໂອ — ກົດອັບໂຫລດເພື່ອລົງຄຣິບ
-                        </p>
+                        <p className="text-sm text-muted-foreground">ຍັງບໍ່ມີວິດີໂອ — ກົດອັບໂຫລດເພື່ອລົງຄຣິບ</p>
                       </div>
                     )}
                   </TabsContent>
@@ -1086,8 +1131,7 @@ function NewsPage() {
         <DialogContent className="max-w-lg w-full max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <Newspaper className="h-5 w-5 text-primary" />{" "}
-              {editingNews ? "ແກ້ໄຂຂ່າວ" : "ສ້າງຂ່າວໃໝ່"}
+              <Newspaper className="h-5 w-5 text-primary" /> {editingNews ? "ແກ້ໄຂຂ່າວ" : "ສ້າງຂ່າວໃໝ່"}
             </DialogTitle>
           </DialogHeader>
           <div className="space-y-4">

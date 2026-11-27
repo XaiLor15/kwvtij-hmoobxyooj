@@ -16,6 +16,7 @@ export const Route = createFileRoute("/finance")({
   component: FinancePage,
 });
 
+import { PortalHeading } from "@/components/portal/portal-section";
 import { useState, useEffect } from "react";
 
 import {
@@ -80,6 +81,11 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Trash2 } from "lucide-react";
+import { formatKip, formatKipShort, percent } from "@/lib/money";
+import { FinanceUnavailable } from "@/components/finance/finance-locked";
+import { useFinanceReadState } from "@/lib/treasury-store";
+import { useFundMembers } from "@/lib/fund-members-store";
+import { activityParticipantStats } from "@/lib/fund-finance";
 
 const LAO_MONTH_ABBR = [
   "ມ.ກ",
@@ -96,12 +102,9 @@ const LAO_MONTH_ABBR = [
   "ທ.ວ",
 ];
 
-function formatLAK(amount: number) {
-  const abs = Math.abs(amount);
-  if (abs >= 1000000) return (abs / 1000000).toFixed(1) + "M ₭";
-  if (abs >= 1000) return (abs / 1000).toFixed(0) + "K ₭";
-  return abs.toLocaleString() + " ₭";
-}
+// Full amounts everywhere (the old short "250K ₭" form hid the real figure
+// and dropped the minus sign of a negative balance).
+const formatLAK = (amount: number) => formatKip(amount);
 
 function CountUp({ target, duration = 1500 }: { target: number; duration?: number }) {
   const [val, setVal] = useState(0);
@@ -116,7 +119,7 @@ function CountUp({ target, duration = 1500 }: { target: number; duration?: numbe
     };
     requestAnimationFrame(step);
   }, [target, duration]);
-  return <span>{val.toLocaleString()}</span>;
+  return <span className="tabular-nums">{val.toLocaleString("en-US")}</span>;
 }
 
 const typeLabel: Record<string, string> = {
@@ -189,10 +192,12 @@ function FinancePage() {
   const navigate = useNavigate();
   const perms = usePermissions();
   const canManageFinance = perms.canCreate("finance");
+  // Everyone may read finance; only admins edit (buttons below use canManageFinance).
+  const finState = useFinanceReadState();
 
   const { event: deepLinkEventId, action: deepLinkAction } = Route.useSearch();
   // Reactive subscriptions so KPIs recompute when stores change.
-  useMembers();
+  const membersList = useMembers();
   const EVENTS = useEvents();
   const allParticipants = useAllParticipants();
   const getEventById = (id: number | null | undefined) => EVENTS.find((e) => e.id === id) ?? null;
@@ -380,6 +385,8 @@ function FinancePage() {
     return buckets;
   })();
   const maxBar = Math.max(1, ...monthlyData.map((d) => Math.max(d.income, d.expense)));
+  const yearIncome = monthlyData.reduce((a, d) => a + d.income, 0);
+  const yearExpense = monthlyData.reduce((a, d) => a + d.expense, 0);
 
   // Derive top contributors from the live transaction store.
   const topContributors = (() => {
@@ -450,6 +457,21 @@ function FinancePage() {
     };
   });
 
+  // Collection progress per event (fund members × amount per person).
+  const fundMembers = useFundMembers();
+  const fundByEvent = new Map(
+    EVENTS.map((ev) => [
+      ev.id,
+      activityParticipantStats({
+        event: ev,
+        activeFundMembers: fundMembers.filter((f) => f.status === "active"),
+        membersById: new Map(membersList.map((m) => [m.id, m])),
+        transactions: storeTxns,
+        ignoreJoinDate: true,
+      }),
+    ]),
+  );
+
   // Live totals for the event currently chosen in the form
   const formEvent = form.eventId ? getEventById(form.eventId) : null;
   const formEventTotals = form.eventId ? eventTotals(storeTxns, form.eventId) : null;
@@ -478,27 +500,35 @@ function FinancePage() {
     return matchSearch && matchFilter && matchDate;
   });
 
+  // A donor is a member (by id) or, for rows without one, a contributor name.
   const uniqueDonors = new Set(
     allTransactions
-      .filter((t) => t.amount > 0 && (t.contributor || "").trim())
-      .map((t) => t.contributor.trim()),
+      .filter((t) => t.amount > 0 && (t.memberId != null || (t.contributor || "").trim()))
+      .map((t) => (t.memberId != null ? `m${t.memberId}` : `n${t.contributor.trim()}`)),
   ).size;
   const txnCount = allTransactions.length;
+  const nowMonth = new Date().toISOString().slice(0, 7);
+  const monthIn = allTransactions
+    .filter((t) => t.amount > 0 && String(t.date).startsWith(nowMonth))
+    .reduce((a, t) => a + t.amount, 0);
+  const monthOut = allTransactions
+    .filter((t) => t.amount < 0 && String(t.date).startsWith(nowMonth))
+    .reduce((a, t) => a + Math.abs(t.amount), 0);
   const summaryCards = [
     {
       icon: Wallet,
       label: "ຍອດຄົງເຫຼືອ",
       value: balance,
-      trend: "",
+      trend: monthIn || monthOut ? `ເດືອນນີ້ ${formatKip(monthIn - monthOut, { signed: true })}` : "",
       isCount: false,
-      colorClass: "text-emerald-600",
+      colorClass: balance < 0 ? "text-rose-600" : "text-emerald-600",
       bgClass: "bg-emerald-600/10",
     },
     {
       icon: TrendingUp,
       label: "ລາຍຮັບລວມ",
       value: totalIncome,
-      trend: "",
+      trend: monthIn ? `ເດືອນນີ້ ${formatKip(monthIn)}` : "",
       isCount: false,
       colorClass: "text-sky-600",
       bgClass: "bg-sky-600/10",
@@ -507,7 +537,7 @@ function FinancePage() {
       icon: TrendingDown,
       label: "ລາຍຈ່າຍລວມ",
       value: totalExpense,
-      trend: "",
+      trend: monthOut ? `ເດືອນນີ້ ${formatKip(monthOut)}` : "",
       isCount: false,
       colorClass: "text-rose-600",
       bgClass: "bg-rose-600/10",
@@ -540,6 +570,20 @@ function FinancePage() {
       bgClass: "bg-teal-600/10",
     },
   ];
+
+  if (finState !== "ok") {
+    return (
+      <div className="mx-auto w-full max-w-7xl space-y-6 p-4 md:p-6 lg:p-8">
+        <div>
+          <h1 className="text-2xl md:text-3xl font-bold tracking-tight text-foreground">
+            ຄັງເງິນຕະກູນ
+          </h1>
+          <p className="mt-1 text-sm text-muted-foreground">ລາຍຮັບ, ລາຍຈ່າຍ ແລະ ການເງິນຂອງກິດຈະກຳ</p>
+        </div>
+        <FinanceUnavailable state={finState} />
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto w-full max-w-7xl space-y-6 p-4 md:p-6 lg:p-8">
@@ -583,12 +627,13 @@ function FinancePage() {
                   <Icon className={`h-4 w-4 ${card.colorClass}`} />
                 </div>
                 <p className="text-xs text-muted-foreground mb-1">{card.label}</p>
-                <p className={`text-base font-bold ${card.colorClass}`}>
+                <p className={`text-base font-bold break-all ${card.colorClass}`}>
                   {card.isCount ? (
                     <CountUp target={card.value} />
                   ) : (
                     <>
-                      <CountUp target={Math.abs(Math.round(card.value / 1000))} /> K ₭
+                      {card.value < 0 ? "−" : ""}
+                      <CountUp target={Math.abs(Math.round(card.value))} /> ₭
                     </>
                   )}
                 </p>
@@ -638,14 +683,54 @@ function FinancePage() {
               </div>
             </div>
           </CardHeader>
-          <CardContent>
-            <div className="flex h-28 items-end gap-1.5">
+          <CardContent className="space-y-3">
+            {/* Selected month (hover) or the whole year */}
+            <div className="grid grid-cols-3 gap-2 rounded-lg bg-muted/50 px-3 py-2 text-[11px]">
+              {(() => {
+                const d = chartHover != null ? monthlyData[chartHover] : null;
+                const inc = d ? d.income : yearIncome;
+                const exp = d ? d.expense : yearExpense;
+                return (
+                  <>
+                    <div>
+                      <p className="text-muted-foreground">
+                        {d ? `ລາຍຮັບ ${d.month}` : `ລາຍຮັບ ${shownYear}`}
+                      </p>
+                      <p className="font-semibold text-primary tabular-nums">
+                        {formatKipShort(inc)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-muted-foreground">ລາຍຈ່າຍ</p>
+                      <p className="font-semibold text-destructive tabular-nums">
+                        {formatKipShort(exp)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-muted-foreground">ສຸດທິ</p>
+                      <p
+                        className={`font-semibold tabular-nums ${inc - exp < 0 ? "text-destructive" : "text-success"}`}
+                      >
+                        {formatKipShort(inc - exp)}
+                      </p>
+                    </div>
+                  </>
+                );
+              })()}
+            </div>
+            <div className="relative flex h-28 items-end gap-1.5">
+              {yearIncome + yearExpense === 0 && (
+                <p className="absolute inset-0 flex items-center justify-center pb-4 text-xs text-muted-foreground">
+                  ບໍ່ມີທຸລະກຳໃນປີ {shownYear}
+                </p>
+              )}
               {monthlyData.map((d, i) => (
                 <div
                   key={i}
                   className="flex flex-1 flex-col items-center gap-1"
                   onMouseEnter={() => setChartHover(i)}
                   onMouseLeave={() => setChartHover(null)}
+                  title={`${d.month}: ລາຍຮັບ ${formatKip(d.income)} · ລາຍຈ່າຍ ${formatKip(d.expense)}`}
                 >
                   <div className="flex w-full gap-0.5 items-end" style={{ height: 96 }}>
                     <div
@@ -780,13 +865,13 @@ function FinancePage() {
       </Card>
 
       {/* Transactions — table on md+, cards on mobile */}
-      <Card className="rounded-xl border bg-card shadow-sm">
-        <CardHeader className="pb-2">
-          <div className="flex items-center justify-between">
-            <CardTitle className="text-base font-semibold">ລາຍການທຸລະກຳ</CardTitle>
+      <Card className="overflow-hidden rounded-xl border bg-card shadow-sm">
+        <PortalHeading
+          title="ລາຍການທຸລະກຳ"
+          actions={
             <span className="text-xs text-muted-foreground">{filteredTxn.length} ລາຍການ</span>
-          </div>
-        </CardHeader>
+          }
+        />
         <CardContent className="p-0">
           {/* Desktop table */}
           <div className="hidden sm:block overflow-x-auto">
@@ -836,8 +921,9 @@ function FinancePage() {
                       {(() => {
                         const m = t.memberId ? getMemberById(t.memberId) : null;
                         if (!m) return <span className="block break-words">{t.contributor}</span>;
-                        const addr =
-                          m.village + (m.province && m.province !== "-" ? `, ${m.province}` : "");
+                        const addr = [m.village, m.province]
+                          .filter((x) => x && x !== "-")
+                          .join(", ");
                         return (
                           <button
                             type="button"
@@ -846,7 +932,7 @@ function FinancePage() {
                           >
                             <div className="break-words">
                               <span className="font-medium hover:underline">{m.name}</span>
-                              <span className="text-muted-foreground"> · {addr}</span>
+                              {addr && <span className="text-muted-foreground"> · {addr}</span>}
                             </div>
                             <div className="text-[10px] text-muted-foreground">Phaj {m.gen}</div>
                           </button>
@@ -925,8 +1011,7 @@ function FinancePage() {
                             <p className="text-xs text-muted-foreground">{t.event}</p>
                           </>
                         );
-                      const addr =
-                        m.village + (m.province && m.province !== "-" ? `, ${m.province}` : "");
+                      const addr = [m.village, m.province].filter((x) => x && x !== "-").join(", ");
                       return (
                         <>
                           <button
@@ -935,7 +1020,7 @@ function FinancePage() {
                             className="text-sm font-medium leading-tight text-left hover:text-emerald-700"
                           >
                             <span className="hover:underline">{m.name}</span>
-                            <span className="text-muted-foreground"> · {addr}</span>
+                            {addr && <span className="text-muted-foreground"> · {addr}</span>}
                           </button>
                           <p className="text-[11px] text-muted-foreground">
                             Phaj {m.gen} · {t.event}
@@ -1002,19 +1087,64 @@ function FinancePage() {
               </div>
             ))}
           </div>
+
+          {filteredTxn.length === 0 ? (
+            <div className="border-t py-10 text-center text-sm text-muted-foreground">
+              {allTransactions.length === 0
+                ? "ຍັງບໍ່ມີທຸລະກຳ. ກົດ “ເພີ່ມລາຍຮັບ” ຫຼື “ເພີ່ມລາຍຈ່າຍ” ເພື່ອເລີ່ມ."
+                : "ບໍ່ພົບທຸລະກຳທີ່ກົງກັບການຄົ້ນຫາ ຫຼື ຕົວກອງ"}
+            </div>
+          ) : (
+            (() => {
+              const inc = filteredTxn.filter((t) => t.amount > 0).reduce((a, t) => a + t.amount, 0);
+              const exp = filteredTxn
+                .filter((t) => t.amount < 0)
+                .reduce((a, t) => a + Math.abs(t.amount), 0);
+              return (
+                <div className="grid grid-cols-3 gap-2 border-t bg-muted/30 px-4 py-3 text-xs">
+                  <div>
+                    <p className="text-muted-foreground">ລາຍຮັບ (ທີ່ສະແດງ)</p>
+                    <p className="font-semibold text-emerald-600 tabular-nums">
+                      {formatKip(inc, { signed: true })}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-muted-foreground">ລາຍຈ່າຍ</p>
+                    <p className="font-semibold text-rose-600 tabular-nums">{formatKip(-exp)}</p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-muted-foreground">ສຸດທິ</p>
+                    <p
+                      className={`font-semibold tabular-nums ${inc - exp < 0 ? "text-rose-600" : "text-foreground"}`}
+                    >
+                      {formatKip(inc - exp, { signed: true })}
+                    </p>
+                  </div>
+                </div>
+              );
+            })()
+          )}
         </CardContent>
       </Card>
 
       {/* Event finance cards */}
       <div className="space-y-4">
-        <div className="flex items-center gap-2">
-          <CalendarDays className="h-5 w-5 text-muted-foreground" />
-          <h2 className="text-base font-semibold text-foreground">ການເງິນກິດຈະກຳ</h2>
-        </div>
+        <PortalHeading
+          flush
+          title={
+            <span className="inline-flex items-center gap-2">
+              <CalendarDays className="h-4 w-4" /> ການເງິນກິດຈະກຳ
+            </span>
+          }
+          to="/donation-tracking"
+          linkLabel="ຕິດຕາມການບໍລິຈາກ"
+        />
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {eventFinances.map((ev) => {
-            const pct = Math.min((ev.expenses / ev.collected) * 100, 100);
+            // Share of the money collected that has been spent (0 when nothing collected).
+            const pct = Math.min(percent(ev.expenses, ev.collected), 100);
             const remaining = ev.collected - ev.expenses;
+            const fund = fundByEvent.get(ev.id);
             return (
               <Card
                 key={ev.id}
@@ -1044,20 +1174,44 @@ function FinancePage() {
                     </div>
                     <div>
                       <p className="text-muted-foreground mb-0.5">ຜູ້ບໍລິຈາກ</p>
-                      <p className="text-foreground">{ev.contributors} ຄົນ</p>
+                      <p className="text-foreground">
+                        {ev.contributors} ຄົນ
+                        {fund && fund.memberCount > 0 ? (
+                          <span className="text-muted-foreground"> / {fund.memberCount}</span>
+                        ) : null}
+                      </p>
                     </div>
                     <div>
                       <p className="text-muted-foreground mb-0.5">ຜູ້ເຂົ້າຮ່ວມ</p>
                       <p className="text-foreground">{ev.attendees} ຄົນ</p>
                     </div>
                   </div>
+                  {fund && fund.expectedTotal > 0 && (
+                    <div className="space-y-1 rounded-lg bg-muted/50 p-2">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-muted-foreground">ເກັບຈາກກອງທຶນ</span>
+                        <span className="font-semibold tabular-nums">
+                          {percent(fund.collected, fund.expectedTotal)}%
+                        </span>
+                      </div>
+                      <Progress
+                        value={Math.min(100, percent(fund.collected, fund.expectedTotal))}
+                        className="h-1.5 [&>div]:bg-primary"
+                      />
+                      <p className="text-[10px] text-muted-foreground tabular-nums">
+                        {formatKip(fund.collected)} / {formatKip(fund.expectedTotal)}
+                      </p>
+                    </div>
+                  )}
                   <div className="space-y-1.5">
                     <Progress
                       value={pct}
                       className={`h-1.5 ${pct > 80 ? "[&>div]:bg-rose-500" : "[&>div]:bg-emerald-500"}`}
                     />
                     <div className="flex items-center justify-between text-xs">
-                      <span className="text-muted-foreground">ໃຊ້ {pct.toFixed(0)}% ຂອງງົບ</span>
+                      <span className="text-muted-foreground">
+                        {ev.collected > 0 ? `ໃຊ້ໄປ ${pct}% ຂອງເງິນທີ່ຮັບ` : "ຍັງບໍ່ມີລາຍຮັບ"}
+                      </span>
                       <span
                         className={`font-semibold ${remaining >= 0 ? "text-emerald-600" : "text-rose-600"}`}
                       >
@@ -1109,9 +1263,7 @@ function FinancePage() {
 
             {/* ກິດຈະກຳ — searchable select linked to Activities */}
             <div className="space-y-1">
-              <label className="text-xs font-medium text-muted-foreground">
-                ກິດຈະກຳ (ບໍ່ບັງຄັບ)
-              </label>
+              <label className="text-xs font-medium text-muted-foreground">ກິດຈະກຳ (ບໍ່ບັງຄັບ)</label>
               <EventCombobox
                 events={EVENTS}
                 value={form.eventId}
@@ -1125,9 +1277,7 @@ function FinancePage() {
                 }}
               />
               {EVENTS.length === 0 && (
-                <p className="text-[11px] text-amber-600">
-                  ຍັງບໍ່ມີກິດຈະກຳໃນລະບົບ — ກະລຸນາສ້າງກິດຈະກຳກ່ອນ
-                </p>
+                <p className="text-[11px] text-amber-600">ຍັງບໍ່ມີກິດຈະກຳໃນລະບົບ — ກະລຸນາສ້າງກິດຈະກຳກ່ອນ</p>
               )}
               {/* Live linked-event summary */}
               {formEvent && formEventTotals && (
@@ -1262,20 +1412,13 @@ function FinancePage() {
                 className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
               >
                 <option value="">ເລືອກ...</option>
-                {[
-                  "ງານຕະກູນ",
-                  "ງານດອງ",
-                  "ຊ່ວຍເຫຼືອຜ່າຕັດ",
-                  "ງານສົບ",
-                  "ງານບຸນ",
-                  "ປະຊຸມ",
-                  "ສຸກເສີນ",
-                  "ອື່ນໆ",
-                ].map((o) => (
-                  <option key={o} value={o}>
-                    {o}
-                  </option>
-                ))}
+                {["ງານຕະກູນ", "ງານດອງ", "ຊ່ວຍເຫຼືອຜ່າຕັດ", "ງານສົບ", "ງານບຸນ", "ປະຊຸມ", "ສຸກເສີນ", "ອື່ນໆ"].map(
+                  (o) => (
+                    <option key={o} value={o}>
+                      {o}
+                    </option>
+                  ),
+                )}
               </select>
             </div>
 

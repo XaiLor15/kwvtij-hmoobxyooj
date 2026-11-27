@@ -1,14 +1,26 @@
 // Part of the /elders page (split out of src/routes/elders.tsx).
 import { Elder } from "./shared";
 import { StatusBadge } from "./status-badge";
-import { Baby, Flame, Pencil, Trash2, UsersRound } from "lucide-react";
+import { PersonAvatar } from "@/components/person-avatar";
+import { MAX_PLAUSIBLE_AGE } from "@/lib/lineage";
+import {
+  AlertTriangle,
+  Baby,
+  Crown,
+  Flame,
+  GitBranch,
+  MapPin,
+  Pencil,
+  Trash2,
+  UsersRound,
+} from "lucide-react";
 
-// Ranked list row — used in priority/seniority order (most senior first).
-// `rank === 1` (the clan's most senior living or founding ancestor) gets a
-// gold highlight to mark them out, mirroring the reference design.
+// Card in seniority order (most senior first). The most senior gets a
+// labelled highlight instead of an unexplained gold border.
 export function ElderRankRow({
   elder,
   rank,
+  isTop = false,
   onClick,
   onViewMember,
   onEdit,
@@ -16,101 +28,155 @@ export function ElderRankRow({
 }: {
   elder: Elder;
   rank: number;
+  /** The most senior living elder. */
+  isTop?: boolean;
   onClick: () => void;
   onViewMember: (id?: number) => void;
   onEdit?: (e: Elder) => void;
   onDelete?: (e: Elder) => void;
 }) {
   const isDeceased = elder.status === "deceased";
-  const isTopRank = rank === 1;
+  const isTopRank = isTop;
+  const ageSuspect = !!elder.age && elder.age > MAX_PLAUSIBLE_AGE;
+  const linked = !!elder.memberId;
+  const place = [elder.village, elder.province].filter((x) => x && x !== "-").join(", ");
+
   return (
     <div
+      role="button"
+      tabIndex={0}
       onClick={onClick}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onClick();
+        }
+      }}
       className={[
-        "rounded-xl border bg-card shadow-sm p-4 cursor-pointer transition-all duration-200 hover:shadow-md",
-        isTopRank ? "border-2 border-amber-400" : "border-border",
-        isDeceased ? "opacity-85" : "",
+        "group flex flex-col rounded-xl border bg-card p-4 shadow-sm transition-shadow hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        isTopRank ? "border-amber-300 ring-1 ring-amber-200" : "",
       ].join(" ")}
     >
+      {isTopRank && (
+        <span className="mb-3 inline-flex w-fit items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700">
+          <Crown className="h-3 w-3" /> ອາວຸໂສສູງສຸດ
+        </span>
+      )}
       <div className="flex items-start gap-3">
-        <div className="w-7 h-7 rounded-full bg-muted flex items-center justify-center text-xs font-bold text-muted-foreground shrink-0 mt-0.5">
-          {rank}
-        </div>
-        <div className="relative shrink-0">
-          <div className="w-14 h-14 rounded-2xl bg-primary/10 flex items-center justify-center text-lg font-bold text-primary">
-            {elder.initials}
-          </div>
+        <div className="relative">
+          <PersonAvatar
+            name={elder.name}
+            photo={elder.image || elder.photo}
+            initials={elder.initials}
+            muted={isDeceased}
+          />
           {isDeceased && (
-            <div className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-slate-100 border border-border flex items-center justify-center">
-              <Flame className="w-3 h-3 text-slate-500" />
-            </div>
+            <span className="absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full border bg-card">
+              <Flame className="h-3 w-3 text-slate-500" />
+            </span>
           )}
         </div>
-        <div className="flex-1 min-w-0">
+        <div className="min-w-0 flex-1">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
-              <div
-                className={`font-bold text-sm leading-snug ${isDeceased ? "text-muted-foreground" : "text-foreground"}`}
+              <p
+                className={`truncate text-sm font-bold ${isDeceased ? "text-muted-foreground" : "text-foreground"}`}
               >
+                <span className="mr-1.5 text-xs font-normal text-muted-foreground">#{rank}</span>
                 {elder.name}
-              </div>
-              <div className="text-sm text-primary font-semibold mt-0.5">{elder.role}</div>
+              </p>
+              {elder.role && (
+                <p className="mt-0.5 truncate text-xs font-semibold text-primary">{elder.role}</p>
+              )}
             </div>
             <StatusBadge status={elder.status} />
           </div>
-          <div className="text-xs text-muted-foreground mt-1">
-            {isDeceased
-              ? elder.birthYear
-                ? `ເກີດ ${elder.birthYear}`
-                : "ລ່ວງລັບແລ້ວ"
-              : elder.age
-                ? `ອາຍຸ ${elder.age} ປີ`
-                : "ອາຍຸ —"}{" "}
-            · {elder.generation}
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+            <span className={ageSuspect ? "font-medium text-amber-700" : ""}>
+              {isDeceased && elder.birthYear
+                ? `ເກີດ ${elder.birthYear}${elder.deathYear ? `–${elder.deathYear}` : ""}`
+                : elder.age
+                  ? `ອາຍຸ ${elder.age} ປີ`
+                  : "ບໍ່ມີຂໍ້ມູນອາຍຸ"}
+              {ageSuspect && (
+                <span
+                  className="ml-1 inline-flex items-center gap-0.5"
+                  title="ອາຍຸເກີນ 110 ປີ — ກະລຸນາກວດວັນເກີດໃນຂໍ້ມູນສະມາຊິກ"
+                >
+                  <AlertTriangle className="h-3 w-3" /> ກວດຂໍ້ມູນ
+                </span>
+              )}
+            </span>
+            {elder.generation && <span>{elder.generation}</span>}
+            {place && (
+              <span className="inline-flex items-center gap-1">
+                <MapPin className="h-3 w-3" />
+                {place}
+              </span>
+            )}
           </div>
         </div>
       </div>
 
-      <div className="flex items-center justify-between mt-3 gap-3">
-        <div className="flex gap-4">
-          <div className="flex items-center gap-1 text-xs text-muted-foreground">
-            <Baby className="w-3.5 h-3.5" /> {elder.children} ລູກ
+      {elder.bio && (
+        <p className="mt-3 line-clamp-2 text-xs leading-relaxed text-foreground/80">{elder.bio}</p>
+      )}
+
+      <div className="mt-3 flex items-center justify-between gap-3 border-t pt-3">
+        {linked ? (
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+            <span className="inline-flex items-center gap-1" title="ລູກ (ຕາມສາຍພໍ່)">
+              <Baby className="h-3.5 w-3.5" />
+              <b className="font-semibold text-foreground">{elder.children}</b> ລູກ
+            </span>
+            <span className="inline-flex items-center gap-1" title="ຫຼານ">
+              <UsersRound className="h-3.5 w-3.5" />
+              <b className="font-semibold text-foreground">{elder.grandchildren}</b> ຫຼານ
+            </span>
+            {(elder.descendants ?? 0) > elder.children + elder.grandchildren && (
+              <span className="inline-flex items-center gap-1" title="ລູກຫຼານທຸກລຸ້ນ">
+                <GitBranch className="h-3.5 w-3.5" />
+                <b className="font-semibold text-foreground">{elder.descendants}</b> ທຸກລຸ້ນ
+              </span>
+            )}
           </div>
-          <div className="flex items-center gap-1 text-xs text-muted-foreground">
-            <UsersRound className="w-3.5 h-3.5" /> {elder.grandchildren} ຫຼານ
-          </div>
-        </div>
-        <div className="flex gap-1.5">
+        ) : (
+          <span className="text-xs text-muted-foreground/80">ຍັງບໍ່ໄດ້ເຊື່ອມກັບຂໍ້ມູນສະມາຊິກ</span>
+        )}
+        <div className="flex shrink-0 gap-1.5">
           {onEdit && (
             <button
               onClick={(e) => {
                 e.stopPropagation();
                 onEdit(elder);
               }}
-              className="h-7 w-7 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               title="ແກ້ໄຂ"
+              aria-label={`ແກ້ໄຂ ${elder.name}`}
             >
               <Pencil className="h-3.5 w-3.5" />
             </button>
           )}
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              onViewMember(elder.memberId);
-            }}
-            disabled={!elder.memberId}
-            className="px-3 py-1.5 rounded-lg border border-border bg-background text-foreground text-xs font-semibold hover:bg-muted transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            ສາຍຕະກູນ
-          </button>
+          {linked && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                onViewMember(elder.memberId);
+              }}
+              className="rounded-lg border bg-background px-3 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-muted"
+            >
+              ສາຍຕະກູນ
+            </button>
+          )}
           {onDelete && (
             <button
               onClick={(e) => {
                 e.stopPropagation();
                 onDelete(elder);
               }}
-              className="h-7 w-7 inline-flex items-center justify-center rounded-md text-rose-600 hover:bg-rose-50 hover:text-rose-700 transition-colors"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-rose-600 transition-colors hover:bg-rose-50 hover:text-rose-700"
               title="ລຶບ"
+              aria-label={`ລຶບ ${elder.name}`}
             >
               <Trash2 className="h-3.5 w-3.5" />
             </button>

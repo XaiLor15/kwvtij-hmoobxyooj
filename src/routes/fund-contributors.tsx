@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { PortalHeading } from "@/components/portal/portal-section";
 import { useMemo, useState } from "react";
 import {
   HandCoins,
@@ -52,7 +53,7 @@ import {
 } from "@/components/enterprise";
 
 import { useMembers, getMemberById } from "@/lib/members-data";
-import { useTransactions } from "@/lib/treasury-store";
+import { useFinanceReadState, useTransactions } from "@/lib/treasury-store";
 import {
   addFundMember,
   removeFundMember,
@@ -60,7 +61,11 @@ import {
   useFundMembers,
 } from "@/lib/fund-members-store";
 import { usePermissions } from "@/lib/permissions";
-import { txMatchesMember } from "@/lib/fund-finance";
+import { activityParticipantStats, txMatchesMember } from "@/lib/fund-finance";
+import { daysFromToday, formatLaoDate, relativeDay } from "@/lib/dates";
+import { useEvents } from "@/lib/events-store";
+import { formatKip, percent } from "@/lib/money";
+import { Lock } from "lucide-react";
 import { downloadCsv } from "@/lib/csv";
 
 export const Route = createFileRoute("/fund-contributors")({
@@ -74,7 +79,10 @@ export const Route = createFileRoute("/fund-contributors")({
 });
 
 const ALL = "__ALL__";
-const fmt = (n: number) => new Intl.NumberFormat("lo-LA").format(n || 0) + " ₭";
+const fmt = (n: number) => formatKip(n);
+const code = (id?: number) => (id ? `M${String(id).padStart(4, "0")}` : "");
+/** "-" and blanks mean unknown. */
+const known = (v?: string | null) => (v && v.trim() && v.trim() !== "-" ? v.trim() : "");
 
 function initials(name: string) {
   if (!name) return "?";
@@ -88,6 +96,11 @@ function FundContributorsPage() {
   const perms = usePermissions();
   const canCreate = perms.canCreate("fund");
   const canDelete = perms.canDelete("fund");
+  // Finance is public to read; amounts are hidden only while they cannot be loaded,
+  // so nobody is shown 0 ₭.
+  const finState = useFinanceReadState();
+  const canSeeMoney = finState === "ok";
+  const events = useEvents();
 
   const members = useMembers();
   const transactions = useTransactions();
@@ -123,18 +136,54 @@ function FundContributorsPage() {
    * types count. A transaction is credited to a fund member either by
    * explicit memberId link, or (fallback) by contributor name match.
    */
+  // Per member, across all activities: what was asked, what is still owed.
+  const obligations = useMemo(() => {
+    const out = new Map<
+      number,
+      { expected: number; owed: number; paidEvents: number; events: number }
+    >();
+    const active = fundMembers.filter((f) => f.status === "active");
+    for (const ev of events) {
+      const st = activityParticipantStats({
+        event: ev,
+        activeFundMembers: active,
+        membersById,
+        transactions,
+        ignoreJoinDate: true,
+      });
+      if (st.perMember <= 0) continue;
+      for (const r of st.rows) {
+        const cur = out.get(r.member.id) ?? { expected: 0, owed: 0, paidEvents: 0, events: 0 };
+        cur.expected += r.expected;
+        cur.owed += Math.max(0, r.expected - (r.donation?.amount || 0));
+        cur.events += 1;
+        if (r.status === "paid") cur.paidEvents += 1;
+        out.set(r.member.id, cur);
+      }
+    }
+    return out;
+  }, [events, fundMembers, membersById, transactions]);
+
   const rows = useMemo(() => {
     return fundMembers.map((fm) => {
       const member = membersById.get(fm.memberId);
       let total = 0;
       let count = 0;
+      let lastDate = "";
       for (const t of donations) {
         if (txMatchesMember(t, member)) {
           total += Math.abs(t.amount);
           count += 1;
+          if (String(t.date) > lastDate) lastDate = String(t.date);
         }
       }
+      const ob = obligations.get(fm.memberId) ?? { expected: 0, owed: 0, paidEvents: 0, events: 0 };
       return {
+        lastDate,
+        expected: ob.expected,
+        owed: ob.owed,
+        paidEvents: ob.paidEvents,
+        events: ob.events,
         id: fm.id,
         fundMemberId: fm.id,
         memberId: fm.memberId,
@@ -146,7 +195,7 @@ function FundContributorsPage() {
         count,
       };
     });
-  }, [fundMembers, donations, membersById]);
+  }, [fundMembers, donations, membersById, obligations]);
 
   const provinces = useMemo(
     () =>
@@ -175,7 +224,10 @@ function FundContributorsPage() {
       if (district !== ALL && r.member?.district !== district) return false;
       if (status !== ALL && r.status !== status) return false;
       if (q) {
-        const hay = [r.member?.name, r.member?.nickname].filter(Boolean).join(" ").toLowerCase();
+        const hay = [r.member?.name, r.member?.nickname, code(r.memberId), r.member?.village]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -185,9 +237,18 @@ function FundContributorsPage() {
   const totals = useMemo(() => {
     const active = filtered.filter((r) => r.status === "active").length;
     const total = filtered.reduce((s, r) => s + r.total, 0);
-    const provincesCount = new Set(filtered.map((r) => r.member?.province).filter(Boolean)).size;
-    const villagesCount = new Set(filtered.map((r) => r.member?.village).filter(Boolean)).size;
-    return { active, total, provincesCount, villagesCount };
+    const provincesCount = new Set(filtered.map((r) => known(r.member?.province)).filter(Boolean))
+      .size;
+    const villagesCount = new Set(filtered.map((r) => known(r.member?.village)).filter(Boolean))
+      .size;
+    const owed = filtered.reduce((s, r) => s + r.owed, 0);
+    const owing = filtered.filter((r) => r.owed > 0).length;
+    const expected = filtered.reduce((s, r) => s + r.expected, 0);
+    const recent = filtered.filter((r) => {
+      const d = daysFromToday(r.joinedAt);
+      return d != null && d <= 0 && d >= -30;
+    }).length;
+    return { active, total, provincesCount, villagesCount, owed, owing, expected, recent };
   }, [filtered]);
 
   // ── Add participant ─────────────────────────────────────────────────────
@@ -267,9 +328,17 @@ function FundContributorsPage() {
       ເມືອງ: r.member?.district || "",
       ບ້ານ: r.member?.village || "",
       ວັນເຂົ້າຮ່ວມ: r.joinedAt || "",
-      ສະຖານະ: r.status,
-      ຈຳນວນຄັ້ງ: r.count,
-      ຍອດລວມ: r.total,
+      ລະຫັດ: code(r.memberId),
+      ສະຖານະ: r.status === "active" ? "ໃຊ້ງານ" : "ຢຸດຊົ່ວຄາວ",
+      ...(canSeeMoney
+        ? {
+            ຈຳນວນຄັ້ງ: r.count,
+            ຍອດລວມ: r.total,
+            ຕ້ອງຈ່າຍ: r.expected,
+            ຍັງຂາດ: r.owed,
+            ຈ່າຍລ່າສຸດ: r.lastDate,
+          }
+        : {}),
       ໝາຍເຫດ: r.note || "",
     }));
     downloadCsv("fund-contributors.csv", rowsCsv);
@@ -291,9 +360,11 @@ function FundContributorsPage() {
             <div className="truncate text-sm font-medium text-foreground">
               {r.member?.name || "—"}
             </div>
-            {r.member?.nickname && (
-              <div className="truncate text-xs text-muted-foreground">{r.member.nickname}</div>
-            )}
+            <div className="truncate text-xs text-muted-foreground">
+              {[code(r.memberId), r.member?.nickname, r.member ? `Phaj ${r.member.gen}` : ""]
+                .filter(Boolean)
+                .join(" · ")}
+            </div>
           </div>
         </div>
       ),
@@ -304,10 +375,18 @@ function FundContributorsPage() {
       sortValue: (r) => `${r.member?.province || ""} ${r.member?.district || ""}`,
       cell: (r) => (
         <div className="text-xs leading-tight">
-          <div className="text-foreground">{r.member?.province || "—"}</div>
-          <div className="text-muted-foreground">
-            {[r.member?.district, r.member?.village].filter(Boolean).join(" · ") || "—"}
-          </div>
+          {known(r.member?.village) || known(r.member?.district) || known(r.member?.province) ? (
+            <>
+              <div className="text-foreground">
+                {known(r.member?.village) ? `ບ້ານ${known(r.member?.village)}` : "—"}
+              </div>
+              <div className="text-muted-foreground">
+                {[known(r.member?.district), known(r.member?.province)].filter(Boolean).join(", ")}
+              </div>
+            </>
+          ) : (
+            <span className="text-muted-foreground/70">ບໍ່ມີຂໍ້ມູນ</span>
+          )}
         </div>
       ),
     },
@@ -316,7 +395,10 @@ function FundContributorsPage() {
       header: "ວັນເຂົ້າຮ່ວມ",
       sortValue: (r) => r.joinedAt || "",
       cell: (r) => (
-        <span className="tabular-nums text-xs text-muted-foreground">{r.joinedAt || "—"}</span>
+        <div className="text-xs leading-tight" title={formatLaoDate(r.joinedAt)}>
+          <div className="tabular-nums text-foreground">{formatLaoDate(r.joinedAt, false)}</div>
+          <div className="text-muted-foreground">{relativeDay(r.joinedAt)}</div>
+        </div>
       ),
     },
     {
@@ -331,24 +413,47 @@ function FundContributorsPage() {
         </StatusBadge>
       ),
     },
-    {
-      key: "count",
-      header: "ຄັ້ງ",
-      align: "right" as const,
-      sortValue: (r) => r.count,
-      cell: (r) => <span className="tabular-nums text-sm">{r.count}</span>,
-    },
-    {
-      key: "total",
-      header: "ຍອດລວມ",
-      align: "right" as const,
-      sortValue: (r) => r.total,
-      cell: (r) => (
-        <span className="tabular-nums text-sm font-semibold text-emerald-700 dark:text-emerald-400">
-          {fmt(r.total)}
-        </span>
-      ),
-    },
+    ...(canSeeMoney
+      ? ([
+          {
+            key: "total",
+            header: "ຈ່າຍແລ້ວ",
+            align: "right" as const,
+            sortValue: (r: Row) => r.total,
+            cell: (r: Row) => (
+              <div className="text-right leading-tight">
+                <div className="tabular-nums text-sm font-semibold text-emerald-700 dark:text-emerald-400">
+                  {fmt(r.total)}
+                </div>
+                <div className="text-[11px] text-muted-foreground">
+                  {r.count} ຄັ້ງ{r.lastDate ? ` · ລ່າສຸດ ${relativeDay(r.lastDate)}` : ""}
+                </div>
+              </div>
+            ),
+          },
+          {
+            key: "owed",
+            header: "ຍັງຂາດ",
+            align: "right" as const,
+            sortValue: (r: Row) => r.owed,
+            cell: (r: Row) =>
+              r.events === 0 ? (
+                <span className="text-xs text-muted-foreground">—</span>
+              ) : (
+                <div className="text-right leading-tight">
+                  <div
+                    className={`tabular-nums text-sm font-semibold ${r.owed ? "text-destructive" : "text-success"}`}
+                  >
+                    {r.owed ? fmt(r.owed) : "ຄົບແລ້ວ"}
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">
+                    ຈ່າຍຄົບ {r.paidEvents}/{r.events} ກິດຈະກຳ
+                  </div>
+                </div>
+              ),
+          },
+        ] as Column<Row>[])
+      : []),
     {
       key: "actions",
       header: <span className="sr-only">Actions</span>,
@@ -389,14 +494,14 @@ function FundContributorsPage() {
       <PageHeader
         icon={<HandCoins className="h-5 w-5" />}
         title="ຜູ້ເຂົ້າຮ່ວມກອງທຶນ"
-        description="ລາຍຊື່ຜູ້ເຂົ້າຮ່ວມກອງທຶນຕະກູນ ພ້ອມສະຫຼຸບການບໍລິຈາກ (Real-time)"
+        description="ລາຍຊື່ຜູ້ເຂົ້າຮ່ວມກອງທຶນຕະກູນ ພ້ອມຍອດທີ່ຈ່າຍແລ້ວ ແລະ ຍັງຂາດ"
         actions={
           <>
             <Button variant="outline" size="sm" onClick={doExport}>
-              <Download className="h-4 w-4 mr-1" /> Export CSV
+              <Download className="h-4 w-4 mr-1" /> ດາວໂຫຼດ CSV
             </Button>
             <Button variant="outline" size="sm" onClick={() => window.print()}>
-              <Printer className="h-4 w-4 mr-1" /> Print
+              <Printer className="h-4 w-4 mr-1" /> ພິມ
             </Button>
             {canCreate && (
               <Button size="sm" onClick={() => setAddOpen(true)}>
@@ -412,32 +517,51 @@ function FundContributorsPage() {
           icon={<Users className="h-4 w-4" />}
           label="ຜູ້ເຂົ້າຮ່ວມທັງໝົດ"
           value={filtered.length}
-          hint={`${totals.active} Active`}
+          hint={`ໃຊ້ງານ ${totals.active}${filtered.length - totals.active ? ` · ຢຸດ ${filtered.length - totals.active}` : ""}${totals.recent ? ` · ໃໝ່ 30 ມື້ ${totals.recent}` : ""}`}
         />
-        <StatCard
-          icon={<HandCoins className="h-4 w-4" />}
-          label="ຍອດບໍລິຈາກລວມ"
-          value={fmt(totals.total)}
-          trend="up"
-        />
+        {canSeeMoney ? (
+          <>
+            <StatCard
+              icon={<HandCoins className="h-4 w-4" />}
+              label="ຍອດບໍລິຈາກລວມ"
+              value={fmt(totals.total)}
+              hint={
+                filtered.length
+                  ? `ສະເລ່ຍ ${fmt(Math.round(totals.total / filtered.length))} / ຄົນ`
+                  : undefined
+              }
+            />
+            <StatCard
+              icon={<Tag className="h-4 w-4" />}
+              label="ຍັງຂາດ (ກິດຈະກຳ)"
+              value={fmt(totals.owed)}
+              hint={
+                totals.expected
+                  ? `${totals.owing} ຄົນ · ເກັບໄດ້ ${percent(totals.expected - totals.owed, totals.expected)}%`
+                  : "ບໍ່ມີກິດຈະກຳທີ່ກຳນົດເງິນ"
+              }
+            />
+          </>
+        ) : (
+          <div className="col-span-1 flex items-center gap-3 rounded-xl border border-dashed bg-card p-4 text-xs text-muted-foreground md:col-span-2">
+            <Lock className="h-4 w-4 shrink-0" />
+            {finState === "loading"
+              ? "ກຳລັງໂຫຼດຍອດເງິນ…"
+              : finState === "denied"
+                ? "ຖານຂໍ້ມູນຍັງບໍ່ເປີດໃຫ້ເບິ່ງຍອດເງິນ (ຕ້ອງອັບເດດຖານຂໍ້ມູນ)"
+                : "ໂຫຼດຍອດເງິນບໍ່ສຳເລັດ — ລອງໂຫຼດໜ້າໃໝ່"}
+          </div>
+        )}
         <StatCard
           icon={<Building2 className="h-4 w-4" />}
-          label="ແຂວງທີ່ຮ່ວມ"
-          value={totals.provincesCount}
-        />
-        <StatCard
-          icon={<Home className="h-4 w-4" />}
-          label="ບ້ານທີ່ຮ່ວມ"
-          value={totals.villagesCount}
+          label="ພື້ນທີ່"
+          value={`${totals.provincesCount} ແຂວງ`}
+          hint={`${totals.villagesCount} ບ້ານ`}
         />
       </div>
 
       <SectionCard bodyClassName="p-3">
-        <Toolbar
-          search={search}
-          onSearchChange={setSearch}
-          searchPlaceholder="ຄົ້ນຫາຊື່, ຊື່ຫຍໍ້..."
-        >
+        <Toolbar search={search} onSearchChange={setSearch} searchPlaceholder="ຄົ້ນຫາຊື່, ລະຫັດ, ບ້ານ...">
           <Select
             value={province}
             onValueChange={(v) => {
@@ -486,6 +610,11 @@ function FundContributorsPage() {
         </Toolbar>
       </SectionCard>
 
+      <PortalHeading
+        flush
+        title="ລາຍຊື່ຜູ້ເຂົ້າຮ່ວມ"
+        actions={<span className="text-xs text-muted-foreground">{filtered.length} ຄົນ</span>}
+      />
       <SectionCard bodyClassName="p-3" className={filtered.length === 0 ? "" : "hidden md:block"}>
         {filtered.length === 0 ? (
           <EmptyState
@@ -527,7 +656,9 @@ function FundContributorsPage() {
                 <div className="min-w-0">
                   <div className="truncate text-sm font-medium">{r.member?.name || "—"}</div>
                   <div className="truncate text-xs text-muted-foreground">
-                    {[r.member?.province, r.member?.district].filter(Boolean).join(" · ")}
+                    {[code(r.memberId), known(r.member?.village), known(r.member?.province)]
+                      .filter(Boolean)
+                      .join(" · ")}
                   </div>
                 </div>
               </div>
@@ -535,13 +666,20 @@ function FundContributorsPage() {
                 {r.status === "active" ? "ໃຊ້ງານ" : "ຢຸດຊົ່ວຄາວ"}
               </StatusBadge>
             </div>
-            <div className="mt-3 flex items-center justify-between text-xs">
+            <div className="mt-3 flex items-center justify-between gap-2 text-xs">
               <span className="text-muted-foreground">
-                {r.count} ຄັ້ງ · {r.joinedAt || "—"}
+                ເຂົ້າຮ່ວມ {relativeDay(r.joinedAt) || r.joinedAt || "—"}
               </span>
-              <span className="font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
-                {fmt(r.total)}
-              </span>
+              {canSeeMoney && (
+                <span className="text-right">
+                  <span className="font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+                    {fmt(r.total)}
+                  </span>
+                  {r.owed > 0 && (
+                    <span className="ml-2 tabular-nums text-destructive">ຂາດ {fmt(r.owed)}</span>
+                  )}
+                </span>
+              )}
             </div>
             {canDelete && (
               <div className="mt-2 flex justify-end">
@@ -636,8 +774,8 @@ function FundContributorsPage() {
                   className="mt-0.5"
                 />
                 <span>
-                  ລຶບແບບ Cascade — ລົບ {deleteTarget.count} ລາຍການບໍລິຈາກອອກນຳ
-                  (ຈະມີຜົນຕໍ່ດັດຊະນີການເງິນ ແລະ Dashboard)
+                  ລຶບແບບ Cascade — ລົບ {deleteTarget.count} ລາຍການບໍລິຈາກອອກນຳ (ຈະມີຜົນຕໍ່ດັດຊະນີການເງິນ ແລະ
+                  Dashboard)
                 </span>
               </label>
             )}
